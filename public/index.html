@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>成型產線溫度監控</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" onerror="this.onerror=null;this.src='https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'"></script>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#6b7684; --drop:#dc2626; --spike:#d97706; --border:#e3e6ea; --alert-bg:#fef2f2;
           --s0:#2563eb; --s1:#059669; --s2:#9333ea; --accent:#2563eb; --limit:#ef4444; --rest-bg:rgba(148,163,184,0.13); }
@@ -277,7 +277,7 @@ const limitLinesPlugin = {
     ctx.restore();
   },
 };
-Chart.register(limitLinesPlugin);
+if (typeof Chart !== 'undefined') Chart.register(limitLinesPlugin);
 
 // 把點轉成 Chart.js 資料；資料中斷處插入 null 讓線斷開
 function lineData(pts, stepMin) {
@@ -292,6 +292,9 @@ const lineSet = (label, c, width) => ({ label, data: [], borderColor: c, backgro
 const tipLabel = (it) => { const p = it.raw.p; return p ? `${it.dataset.label} ${p[V].toFixed(1)} °C（${anomText(p[A])}，最低 ${p[MIN].toFixed(1)} – 最高 ${p[MAX].toFixed(1)}）` : ''; };
 
 function makeChart(canvas, datasets, opts) {
+  if (typeof Chart === 'undefined') {
+    return { data: { datasets }, options: { scales: { x: {}, y: {} }, plugins: { limitLines: {} } }, update() {} };
+  }
   return new Chart(canvas, {
     type: 'line',
     data: { datasets },
