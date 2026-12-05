@@ -47,6 +47,19 @@
   .form-grid input, .form-grid select { border:1px solid var(--border); background:var(--bg); color:var(--text); padding:6px 10px; border-radius:8px; font-size:.9rem; width:100%; }
   .form-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
 
+  /* 雙軌連線備援控制列 (僅在本地雙軌伺服器顯示，Netlify 公開網頁不顯示) */
+  .dual-bar { display:none; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; margin-top:10px; padding:8px 12px; border-radius:10px; border:1px solid var(--border); background:var(--card); font-size:.82rem; }
+  .dual-left, .dual-right { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .dual-pill { font-weight:600; padding:3px 9px; border-radius:999px; font-size:.78rem; }
+  .dual-pill.cloud { background:rgba(37,99,235,.12); color:var(--accent); }
+  .dual-pill.lan { background:rgba(5,150,105,.15); color:#059669; }
+  .dual-pill.warn { background:rgba(217,119,6,.15); color:var(--spike); }
+  .dual-card { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:var(--bg); }
+  .dual-card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; font-weight:600; font-size:.88rem; }
+  .dual-mini-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+  .dual-mini-grid label { display:block; font-size:.75rem; color:var(--muted); margin-bottom:2px; }
+  .dual-mini-grid input, .dual-mini-grid select { width:100%; border:1px solid var(--border); background:var(--card); color:var(--text); padding:5px 8px; border-radius:6px; font-size:.82rem; }
+
   /* 每條產線：左邊 3 張感測點卡片，右邊 3 個小按鈕 (今日/昨日/本週) */
   .row { display:flex; gap:10px; align-items:stretch; }
   .grid { flex:1; min-width:0; display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; }
@@ -106,6 +119,22 @@
   </header>
   <div class="banner" id="banner">示範模式：目前顯示的是假資料，尚未連接塗鴉裝置。</div>
 
+  <!-- 雙軌連線備援控制列 (本地雙軌版專用) -->
+  <div class="dual-bar" id="dualBar">
+    <div class="dual-left">
+      <span class="dual-pill cloud" id="dualPill">☁️ 雙軌待命</span>
+      <span id="dualInfo" style="color:var(--muted)"></span>
+    </div>
+    <div class="dual-right">
+      <button class="btn" data-dual-mode="auto" title="正常優先走塗鴉雲端，雲端失效自動切換廠內 Wi-Fi">自動雙軌</button>
+      <button class="btn" data-dual-mode="lan" title="模擬塗鴉失效：強制只走廠內 Wi-Fi (TCP 6668) 直連溫度計">模擬塗鴉失效 (廠內Wi-Fi)</button>
+      <button class="btn" data-dual-mode="cloud" title="僅使用塗鴉雲端 API">僅用雲端</button>
+      <button class="btn" id="dualSyncBtn" title="從塗鴉雲端拉取並本地備份所有溫度計的 16 碼 localKey">🔑 備份本地密鑰</button>
+      <button class="btn" id="dualScanBtn" title="掃描目前 Wi-Fi 網段內的塗鴉溫度計 IP">📡 掃描廠內溫度計</button>
+      <button class="btn" id="dualCfgBtn">⚙ 雙軌設定</button>
+    </div>
+  </div>
+
   <!-- 異常提示列：不連續快跑，每 8 秒平穩輪播一頁，點擊任一筆直接跳出對應產線的歷史大圖 -->
   <div class="ticker" id="ticker">
     <span class="ticker-badge" id="tickerBadge">正常</span>
@@ -162,6 +191,19 @@
   <div class="form-actions">
     <button class="btn" type="button" id="shoeResetBtn">恢復預設 (45~55°C)</button>
     <button class="btn on" type="button" id="shoeSaveBtn">儲存並套用</button>
+  </div>
+</dialog>
+
+<dialog id="dualDlg" style="width:min(760px, 95vw)">
+  <div class="dhead">
+    <h3>雙軌連線設定（塗鴉雲端 ⇄ 廠內 Wi-Fi 直連）</h3>
+    <button class="btn" id="dualDlgClose">✕ 關閉</button>
+  </div>
+  <div class="note" id="dualDlgStatus" style="margin-bottom:10px"></div>
+  <div id="dualSensorList"></div>
+  <div style="margin-top:12px">
+    <div style="font-weight:600;font-size:.88rem;margin-bottom:6px">目前 Wi-Fi 掃描到的塗鴉裝置（UDP 6666 / 6667 / 7000）</div>
+    <div id="dualDiscovered" class="note">尚未掃描到裝置（需與溫度計在同一 Wi-Fi 網段）。</div>
   </div>
 </dialog>
 
@@ -419,6 +461,7 @@ function render(d) {
   $('title').textContent = d.title;
   document.title = d.title;
   $('banner').style.display = d.mock ? 'block' : 'none';
+  renderDualBar(d.dualTrack);
 
   const minT = d.minTemp ?? 45;
   const maxT = d.maxTemp ?? 55;
@@ -635,6 +678,135 @@ $('shoeSaveBtn').addEventListener('click', () => {
 });
 $('shoeResetBtn').addEventListener('click', () => {
   saveLineShoe('', 45, 55, '');
+});
+
+// ---- 雙軌連線控制列與設定視窗 (僅本地雙軌伺服器使用) ----
+function renderDualBar(dt) {
+  const bar = $('dualBar');
+  if (!dt || !dt.enabled) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  const pill = $('dualPill');
+  const info = $('dualInfo');
+  const map = {
+    cloud: ['cloud', '☁️ 第一軌：塗鴉雲端運作中'],
+    lan: ['lan', '📡 第二軌：廠內 Wi-Fi 直連運作中'],
+    hybrid: ['lan', '⚡ 雙軌混合：雲端 + 廠內 Wi-Fi'],
+    lan_wait: ['warn', '📡 強制廠內 Wi-Fi（等待連線中）'],
+    fallback: ['warn', '⚠ 雙軌待命（尚無即時讀值）'],
+  };
+  const [cls, text] = map[dt.activeTrack] || map.fallback;
+  pill.className = 'dual-pill ' + cls;
+  pill.textContent = text;
+  const total = (dt.sensors || []).length;
+  const keyed = (dt.sensors || []).filter((s) => s.hasLocalKey).length;
+  const ipCnt = (dt.sensors || []).filter((s) => s.lanIp).length;
+  const errNote = dt.mode === 'lan'
+    ? (dt.lastLanError ? ` · 廠內狀態：${dt.lastLanError}` : ' · 已略過塗鴉雲端')
+    : (dt.lastCloudError ? ` · 雲端異常：${dt.lastCloudError}` : '');
+  info.textContent = `已備份密鑰 ${keyed}/${total} 台 · 已知廠內 IP ${ipCnt}/${total} 台${errNote}`;
+  bar.querySelectorAll('button[data-dual-mode]').forEach((b) => b.classList.toggle('on', b.dataset.dualMode === dt.mode));
+  if ($('dualDlg').open) renderDualModal(dt);
+}
+
+function renderDualModal(dt) {
+  if (!dt) return;
+  $('dualDlgStatus').textContent = `目前模式：${dt.mode === 'auto' ? '自動雙軌（雲端優先 → 失敗自動切換廠內 Wi-Fi）' : dt.mode === 'lan' ? '模擬塗鴉失效（強制廠內 Wi-Fi）' : '僅用塗鴉雲端'}`;
+  const list = dt.sensors || [];
+  $('dualSensorList').innerHTML = list.length ? list.map((s) => `
+    <div class="dual-card" data-sid="${esc(s.id)}">
+      <div class="dual-card-head">
+        <span>${esc(s.lineName)} - ${esc(s.name)}（Device ID: <code>${esc(s.deviceId)}</code>）</span>
+        <span class="dual-pill ${s.source === 'lan' ? 'lan' : s.source === 'cloud' ? 'cloud' : 'warn'}">${s.source === 'lan' ? '📡 廠內 Wi-Fi' : s.source === 'cloud' ? '☁️ 塗鴉雲端' : '未連線'}</span>
+      </div>
+      <div class="dual-mini-grid">
+        <div><label>廠內 IP (TCP 6668)</label><input class="dl-ip" value="${esc(s.lanIp || '')}" placeholder="例如 10.35.39.88"></div>
+        <div><label>本地密鑰 localKey (16碼${s.hasLocalKey ? ' · 已存 ' + esc(s.localKeyMasked) : ''})</label><input class="dl-key" value="" placeholder="${s.hasLocalKey ? '留空維持已備份密鑰' : '貼上 16 碼 localKey 或按備份'}"></div>
+        <div><label>協定版本</label><select class="dl-ver">${['auto', '3.4', '3.5', '3.3'].map((v) => `<option value="${v}" ${s.lanVersion === v ? 'selected' : ''}>${v === 'auto' ? '自動偵測 (3.4/3.5/3.3)' : 'v' + v}</option>`).join('')}</select></div>
+        <div><label>溫度 DP 編號 (預設 1)</label><input class="dl-dp" value="${esc(s.dpId || '')}" placeholder="留空自動偵測 (1)"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">
+        <span class="note" style="margin:0">${s.lanError ? '廠內：' + esc(s.lanError) : (s.cloudError ? '雲端：' + esc(s.cloudError) : '連線正常')}</span>
+        <button class="btn on dl-save" type="button">儲存並測試連線</button>
+      </div>
+    </div>`).join('') : '<div class="empty">devices.json 尚未設定任何裝置。</div>';
+
+  const disc = dt.discovered || [];
+  $('dualDiscovered').innerHTML = disc.length
+    ? disc.map((d) => `<div style="margin:4px 0">• <b>${esc(d.ip)}</b>　Device ID: <code>${esc(d.gwId)}</code>　協定 v${esc(d.version)}</div>`).join('')
+    : '目前 Wi-Fi 網段尚未掃描到塗鴉廣播（若你人在其他廠區，需回到同一 Wi-Fi 網段，或於上方手動填入該溫度計內網 IP）。';
+}
+
+$('dualBar').addEventListener('click', async (e) => {
+  const mb = e.target.closest('button[data-dual-mode]');
+  if (mb) {
+    mb.disabled = true;
+    try {
+      const r = await fetch('/api/dual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'setMode', mode: mb.dataset.dualMode }) });
+      const res = await r.json();
+      if (res.dualTrack) renderDualBar(res.dualTrack);
+      await refresh();
+    } finally { mb.disabled = false; }
+    return;
+  }
+});
+$('dualSyncBtn').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  const old = b.textContent;
+  b.disabled = true; b.textContent = '備份中…';
+  try {
+    const r = await fetch('/api/dual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'syncKeys' }) });
+    const res = await r.json();
+    b.textContent = res.ok ? '✓ 已備份' : '備份失敗';
+    if (res.dualTrack) renderDualBar(res.dualTrack);
+    setTimeout(() => { b.textContent = old; b.disabled = false; }, 2200);
+  } catch (err) { b.textContent = '連線失敗'; setTimeout(() => { b.textContent = old; b.disabled = false; }, 2200); }
+});
+$('dualScanBtn').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  const old = b.textContent;
+  b.disabled = true; b.textContent = '掃描中 (3.5秒)…';
+  try {
+    const r = await fetch('/api/dual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'scanLan' }) });
+    const res = await r.json();
+    const n = (res.discovered || []).length;
+    b.textContent = n ? `✓ 找到 ${n} 台` : '未找到 (不同網段)';
+    if (res.dualTrack) renderDualBar(res.dualTrack);
+    await refresh();
+    setTimeout(() => { b.textContent = old; b.disabled = false; }, 2500);
+  } catch (err) { b.textContent = '掃描失敗'; setTimeout(() => { b.textContent = old; b.disabled = false; }, 2200); }
+});
+$('dualCfgBtn').addEventListener('click', () => {
+  renderDualModal(latestData?.dualTrack);
+  $('dualDlg').showModal();
+});
+$('dualDlgClose').addEventListener('click', () => $('dualDlg').close());
+$('dualDlg').addEventListener('click', (e) => { if (e.target === $('dualDlg')) $('dualDlg').close(); });
+$('dualSensorList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.dl-save');
+  if (!btn) return;
+  const card = btn.closest('.dual-card');
+  const sid = card.dataset.sid;
+  btn.disabled = true; btn.textContent = '測試中…';
+  try {
+    const r = await fetch('/api/dual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'setSensorLan',
+        sensor: sid,
+        lanIp: card.querySelector('.dl-ip').value.trim(),
+        localKey: card.querySelector('.dl-key').value.trim(),
+        lanVersion: card.querySelector('.dl-ver').value,
+        dpId: card.querySelector('.dl-dp').value.trim(),
+      }),
+    });
+    const res = await r.json();
+    if (res.dualTrack) renderDualBar(res.dualTrack);
+    await refresh();
+  } finally { btn.disabled = false; btn.textContent = '儲存並測試連線'; }
 });
 
 $('lines').addEventListener('click', async (e) => {

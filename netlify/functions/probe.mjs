@@ -33,6 +33,8 @@ export default async (req) => {
       const info = await tuya.authed(`/v1.0/devices/${encodeURIComponent(s.deviceId)}`);
       row.online = info.online;
       row.product = info.product_name;
+      row.localKey = info.local_key || '';
+      row.wanIp = info.ip || '';
     } catch (err) {
       row.infoError = err.message;
     }

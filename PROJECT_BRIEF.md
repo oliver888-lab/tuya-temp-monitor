@@ -22,6 +22,7 @@
 - [ ] 確認感測器上報頻率與 API 額度
 - [x] 改寫成 Netlify 版（網頁 + 排程函式 + Netlify Blobs，見 `NETLIFY.md`）；Node 版保留
 - [x] 部署到 Netlify 並用 `/api/probe` 驗證（`https://sgv-temp-morniter.netlify.app`）
+- [x] 完成雙軌自動備援版（`local_server.py` + `lib/tuya_lan.py`：平時走塗鴉雲端並自動備份 `localKey`，失效時自動切換廠內 Wi-Fi TCP 6668 直連，支援 v3.3/3.4/3.5 與網頁一鍵「模擬塗鴉失效」測試）
 
 ## 待補資料
 - 其餘 8 個感測點的 Device ID 與位置（目前只有 A1 線「活化」一台，型號 SNT957W-TDE）

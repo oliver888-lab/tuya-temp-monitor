@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-成型產線溫度監控 — 本機獨立伺服器 (Python 3 零套件版，不需安裝 Node.js)
-功能與 Netlify 版 / Node 版 100% 相同：
-- 自動讀取 .env 與 devices.json
-- 每 60 秒向塗鴉雲端取樣 (若塗鴉連不上或設 MOCK=1，自動提供完整示範曲線供本機測試)
-- 儲存於 data/<sensorId>.jsonl 與 data/state.json (保留 90 天)
-- 提供 http://localhost:3000 (以及廠內區網 http://10.35.39.51:3000) 完整網頁與 API
+成型產線溫度監控 — 雙軌自動備援伺服器 (Python 3 零外部套件版)
+==========================================================================
+【雙軌模式 (Dual-Track Failover)】
+  - 第一軌 (主線)：塗鴉雲端 OpenAPI (任何廠區、有外網即可連線)
+  - 第二軌 (備援)：廠內 Wi-Fi 局域網直連 (UDP 6666/6667/7000 掃描 + TCP 6668 協定 3.3/3.4/3.5)
+  - 自動備份本地密鑰：塗鴉雲端正常時，自動抓取並保存每顆溫度計的 16 碼 localKey 到 data/state.json，
+    日後就算塗鴉開發者平台試用期到期或外網斷線，也能無縫自動切換至廠內 Wi-Fi 直連！
+  - 網頁上內建「模擬塗鴉失效 (強制廠內 Wi-Fi)」一鍵切換按鈕，方便隨時測試備援。
 """
 import hashlib
 import hmac
 import json
 import math
 import os
+import sys
 import threading
 import time
 import urllib.error
@@ -23,6 +26,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import tuya_lan  # noqa: E402
+
 PUBLIC_DIR = os.path.join(ROOT, "public")
 DATA_DIR = os.path.join(ROOT, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -76,6 +82,7 @@ def get_config():
         "retainDays": int(env_num("RETAIN_DAYS", 90)),
         "tempCode": os.environ.get("TEMP_CODE", ""),
         "divisor": float(env_num("TEMP_DIVISOR", 10.0)) or 10.0,
+        "dualMode": (os.environ.get("DUAL_MODE") or "auto").strip().lower(),
         "tuya": {
             "accessId": os.environ.get("TUYA_ACCESS_ID", "").strip(),
             "accessSecret": os.environ.get("TUYA_ACCESS_SECRET", "").strip(),
@@ -93,6 +100,10 @@ def get_config():
                 "id": sid,
                 "name": s.get("name") or f"感測點 {si + 1}",
                 "deviceId": (s.get("deviceId") or "").strip(),
+                "localKey": (s.get("localKey") or "").strip(),
+                "lanIp": (s.get("lanIp") or "").strip(),
+                "lanVersion": str(s.get("lanVersion") or "auto").strip(),
+                "dpId": str(s.get("dpId") or "").strip(),
                 "tempCode": s.get("tempCode") or cfg["tempCode"],
                 "divisor": float(s.get("divisor") or cfg["divisor"]),
                 "threshold": float(s.get("threshold") if s.get("threshold") not in (None, "") else cfg["threshold"]),
@@ -106,7 +117,9 @@ def get_config():
     cfg["lines"] = lines
     cfg["sensors"] = sensors
     any_dev = any(s["deviceId"] for s in sensors)
-    cfg["mock"] = os.environ.get("MOCK") == "1" or not (cfg["tuya"]["accessId"] and cfg["tuya"]["accessSecret"] and any_dev)
+    has_cloud = bool(cfg["tuya"]["accessId"] and cfg["tuya"]["accessSecret"])
+    has_lan = any(s["localKey"] for s in sensors)
+    cfg["mock"] = os.environ.get("MOCK") == "1" or not (any_dev and (has_cloud or has_lan))
     return cfg
 
 
@@ -123,7 +136,7 @@ def load_state():
                 return json.load(f)
         except Exception:
             pass
-    return {"sensors": {}, "linePresets": {}, "shoeCatalog": [], "days": {}}
+    return {}
 
 
 STATE = load_state()
@@ -131,6 +144,13 @@ STATE.setdefault("sensors", {})
 STATE.setdefault("linePresets", {})
 STATE.setdefault("shoeCatalog", [])
 STATE.setdefault("days", {})
+STATE.setdefault("lanMeta", {})         # deviceId -> { localKey, lanIp, lanVersion, dpId, product }
+STATE.setdefault("lanDiscovered", {})   # gwId -> { gwId, ip, version, productKey, seenAt }
+STATE.setdefault("dualMode", CFG["dualMode"] if CFG["dualMode"] in ("auto", "cloud", "lan") else "auto")
+STATE.setdefault("lastCloudOkAt", None)
+STATE.setdefault("lastCloudError", None)
+STATE.setdefault("lastLanOkAt", None)
+STATE.setdefault("lastLanError", None)
 
 
 def save_state():
@@ -198,7 +218,37 @@ def apply_line_preset(line):
     }
 
 
-# ---- 塗鴉 OpenAPI (Python 標準庫實作) ----
+def get_lan_info(sensor):
+    """合併 devices.json、快取 lanMeta 與 UDP 自動掃描結果。"""
+    dev_id = sensor["deviceId"]
+    meta = STATE.get("lanMeta", {}).get(dev_id, {})
+    disc = STATE.get("lanDiscovered", {}).get(dev_id, {})
+    return {
+        "localKey": sensor.get("localKey") or meta.get("localKey") or "",
+        "lanIp": sensor.get("lanIp") or meta.get("lanIp") or disc.get("ip") or "",
+        "lanVersion": (
+            sensor.get("lanVersion")
+            if sensor.get("lanVersion") and sensor.get("lanVersion") != "auto"
+            else (meta.get("lanVersion") or disc.get("version") or "auto")
+        ),
+        "dpId": sensor.get("dpId") or meta.get("dpId") or "",
+        "product": meta.get("product") or "",
+        "discoveredIp": disc.get("ip") or "",
+        "discoveredAt": disc.get("seenAt"),
+    }
+
+
+def mask_key(k: str) -> str:
+    if not k:
+        return ""
+    if len(k) <= 6:
+        return "***"
+    return k[:3] + "********" + k[-3:]
+
+
+# ============================================================================
+# 第一軌：塗鴉雲端 OpenAPI (Python 標準庫實作)
+# ============================================================================
 EMPTY_HASH = hashlib.sha256(b"").hexdigest()
 TUYA_TOKEN = {"token": None, "expiresAt": 0}
 
@@ -228,10 +278,12 @@ def tuya_request(path_with_query, token="", method="GET", body_obj=None):
         headers=headers,
         method=method,
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not data.get("success"):
-        raise RuntimeError(f"Tuya API {data.get('code')}: {data.get('msg')}")
+        err = RuntimeError(f"Tuya API {data.get('code')}: {data.get('msg')}")
+        err.code = data.get("code")
+        raise err
     return data.get("result")
 
 
@@ -241,7 +293,16 @@ def tuya_authed(path_with_query, method="GET", body_obj=None):
         r = tuya_request("/v1.0/token?grant_type=1")
         TUYA_TOKEN["token"] = r["access_token"]
         TUYA_TOKEN["expiresAt"] = now_ms + (int(r.get("expire_time", 7200)) - 60) * 1000
-    return tuya_request(path_with_query, TUYA_TOKEN["token"], method, body_obj)
+    try:
+        return tuya_request(path_with_query, TUYA_TOKEN["token"], method, body_obj)
+    except RuntimeError as err:
+        if getattr(err, "code", None) in (1010, 1011):
+            TUYA_TOKEN["token"] = None
+            r = tuya_request("/v1.0/token?grant_type=1")
+            TUYA_TOKEN["token"] = r["access_token"]
+            TUYA_TOKEN["expiresAt"] = now_ms + (int(r.get("expire_time", 7200)) - 60) * 1000
+            return tuya_request(path_with_query, TUYA_TOKEN["token"], method, body_obj)
+        raise
 
 
 def pick_temperature(status_list, code, divisor):
@@ -259,54 +320,198 @@ def pick_temperature(status_list, code, divisor):
     return round(float(target["value"]) / divisor, 2)
 
 
+def sync_local_keys_from_cloud(force=False):
+    """趁塗鴉雲端還活著時，自動拉取每台裝置的 16 碼 local_key 並備份到 data/state.json。"""
+    if not (CFG["tuya"]["accessId"] and CFG["tuya"]["accessSecret"]):
+        return {"ok": False, "error": "未設定塗鴉雲端金鑰 (.env)"}
+    active = [s for s in CFG["sensors"] if s["deviceId"]]
+    synced = []
+    errors = []
+    for s in active:
+        dev_id = s["deviceId"]
+        with LOCK:
+            existing = get_lan_info(s)
+        if existing["localKey"] and not force:
+            synced.append({"id": s["id"], "deviceId": dev_id, "cached": True, "localKeyMasked": mask_key(existing["localKey"])})
+            continue
+        try:
+            info = tuya_authed(f"/v1.0/devices/{urllib.parse.quote(dev_id)}") or {}
+            lkey = (info.get("local_key") or "").strip()
+            with LOCK:
+                meta = STATE["lanMeta"].setdefault(dev_id, {})
+                if lkey:
+                    meta["localKey"] = lkey
+                if info.get("product_name"):
+                    meta["product"] = info["product_name"]
+                meta["syncedAt"] = int(time.time() * 1000)
+                save_state()
+            synced.append({"id": s["id"], "deviceId": dev_id, "cached": False, "localKeyMasked": mask_key(lkey), "online": info.get("online")})
+        except Exception as err:
+            errors.append({"id": s["id"], "deviceId": dev_id, "error": str(err)})
+    return {"ok": len(errors) == 0, "synced": synced, "errors": errors}
+
+
+# ============================================================================
+# 第二軌：廠內 Wi-Fi 自動掃描與直連 (UDP 6666/6667/7000 + TCP 6668)
+# ============================================================================
+def run_lan_scan(timeout_sec=3.5):
+    found = tuya_lan.discover_devices(timeout_sec=timeout_sec)
+    if found:
+        with LOCK:
+            for gid, info in found.items():
+                STATE["lanDiscovered"][gid] = info
+                meta = STATE["lanMeta"].setdefault(gid, {})
+                if not meta.get("lanIp"):
+                    meta["lanIp"] = info["ip"]
+                if not meta.get("lanVersion") or meta.get("lanVersion") == "auto":
+                    meta["lanVersion"] = info["version"]
+            save_state()
+    with LOCK:
+        return dict(STATE["lanDiscovered"])
+
+
+def lan_discovery_loop():
+    """背景持續被動監聽廠內 Wi-Fi 的塗鴉廣播封包，自動更新每顆溫度計的內網 IP。"""
+    while True:
+        try:
+            run_lan_scan(timeout_sec=4.0)
+        except Exception:
+            pass
+        time.sleep(25)
+
+
+def _record_point(sensor, st, day_obj, now, t, in_rec, val, source):
+    if in_rec:
+        prev = st.get("prev")
+        raw_anom = None
+        if prev and (t - prev["t"] <= GAP_MS):
+            if prev["v"] - val >= sensor["threshold"]:
+                raw_anom = "drop"
+            elif val - prev["v"] >= sensor["threshold"]:
+                raw_anom = "spike"
+        code = eval_anomaly_code(t, val, raw_anom, sensor)
+        rows = day_obj.setdefault(sensor["id"], [])
+        row = [t, val, val, val, code]
+        if rows and rows[-1][0] == t:
+            rows[-1] = row
+        else:
+            rows.append(row)
+        st["prev"] = {"t": t, "v": val}
+    st["latest"] = {"t": now, "v": val}
+    st["lastOkAt"] = now
+    st["lastError"] = None
+    st["source"] = source
+
+
 def poll_once():
     now = int(time.time() * 1000)
     t = (now // MINUTE_MS) * MINUTE_MS
     in_rec = is_record_time(t)
     day_key = datetime.fromtimestamp(t / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
-    lines = [apply_line_preset(l) for l in CFG["lines"]]
+
+    with LOCK:
+        mode = STATE.get("dualMode", "auto")
+        lines = [apply_line_preset(l) for l in CFG["lines"]]
     active = [s for l in lines for s in l["sensors"] if s["deviceId"]]
     if not active or CFG["mock"]:
         return
-    try:
-        ids = ",".join(sorted({s["deviceId"] for s in active}))
-        res = tuya_authed(f"/v1.0/devices/status?device_ids={ids}") or []
-        status_map = {d["id"]: d.get("status", []) for d in res if "id" in d}
-    except Exception as err:
-        with LOCK:
-            for s in active:
-                st = STATE["sensors"].setdefault(s["id"], {})
-                st["lastError"] = str(err)
-        return
 
+    # 1) 第一軌：塗鴉雲端 (mode 为 auto 或 cloud 時執行)
+    cloud_map = {}
+    cloud_err = None
+    if mode in ("auto", "cloud") and CFG["tuya"]["accessId"] and CFG["tuya"]["accessSecret"]:
+        try:
+            ids = ",".join(sorted({s["deviceId"] for s in active}))
+            res = tuya_authed(f"/v1.0/devices/status?device_ids={ids}") or []
+            cloud_map = {d["id"]: d.get("status", []) for d in res if "id" in d}
+            with LOCK:
+                STATE["lastCloudOkAt"] = now
+                STATE["lastCloudError"] = None
+            # 趁雲端活著，若有任何裝置尚未備份 localKey，自動背景補抓一次
+            need_keys = any(not get_lan_info(s)["localKey"] for s in active)
+            if need_keys:
+                threading.Thread(target=sync_local_keys_from_cloud, args=(False,), daemon=True).start()
+        except Exception as err:
+            cloud_err = str(err)
+            with LOCK:
+                STATE["lastCloudError"] = cloud_err
+    elif mode == "lan":
+        cloud_err = "已手動啟用「模擬塗鴉失效」(強制廠內 Wi-Fi 直連)"
+
+    # 2) 逐一寫入雲端成功者；若雲端失敗或模式為 lan，自動切換第二軌 (廠內 Wi-Fi TCP 6668)
+    lan_needed = []
     with LOCK:
         day_obj = STATE["days"].setdefault(day_key, {})
         for s in active:
             st = STATE["sensors"].setdefault(s["id"], {})
-            try:
-                val = pick_temperature(status_map.get(s["deviceId"], []), s["tempCode"], s["divisor"])
-                if in_rec:
-                    prev = st.get("prev")
-                    raw_anom = None
-                    if prev and (t - prev["t"] <= GAP_MS):
-                        if prev["v"] - val >= s["threshold"]:
-                            raw_anom = "drop"
-                        elif val - prev["v"] >= s["threshold"]:
-                            raw_anom = "spike"
-                    code = eval_anomaly_code(t, val, raw_anom, s)
-                    rows = day_obj.setdefault(s["id"], [])
-                    row = [t, val, val, val, code]
-                    if rows and rows[-1][0] == t:
-                        rows[-1] = row
-                    else:
-                        rows.append(row)
-                    st["prev"] = {"t": t, "v": val}
-                st["latest"] = {"t": now, "v": val}
-                st["lastOkAt"] = now
-                st["lastError"] = None
-            except Exception as err:
-                st["lastError"] = str(err)
+            if mode in ("auto", "cloud") and not cloud_err and s["deviceId"] in cloud_map:
+                try:
+                    val = pick_temperature(cloud_map[s["deviceId"]], s["tempCode"], s["divisor"])
+                    _record_point(s, st, day_obj, now, t, in_rec, val, "cloud")
+                    st["cloudError"] = None
+                    continue
+                except Exception as err:
+                    st["cloudError"] = str(err)
+            else:
+                st["cloudError"] = cloud_err or "塗鴉未回傳此裝置"
+
+            if mode in ("auto", "lan"):
+                lan_needed.append(s)
+            else:
+                st["lastError"] = st["cloudError"]
+                st["source"] = "error"
         save_state()
+
+    # 3) 第二軌：廠內 Wi-Fi 直連備援 (在 LOCK 外執行網路 I/O，避免卡住網頁請求)
+    if lan_needed:
+        lan_results = []
+        for s in lan_needed:
+            with LOCK:
+                info = get_lan_info(s)
+            if not info["lanIp"] or not info["localKey"]:
+                miss = []
+                if not info["localKey"]:
+                    miss.append("尚未備份 localKey")
+                if not info["lanIp"]:
+                    miss.append("尚未掃描到廠內 IP (請確認電腦與溫度計在同一 Wi-Fi)")
+                lan_results.append((s, None, " / ".join(miss), None))
+                continue
+            try:
+                dps, used_ver = tuya_lan.query_device_dps(
+                    info["lanIp"], s["deviceId"], info["localKey"], version=info["lanVersion"], timeout=4.0
+                )
+                dp_id, _, val = tuya_lan.pick_lan_temperature(dps, dp_id=info["dpId"], divisor=s["divisor"])
+                lan_results.append((s, val, None, {"version": used_ver, "dpId": dp_id, "dps": dps}))
+            except Exception as err:
+                lan_results.append((s, None, str(err), None))
+
+        at = int(time.time() * 1000)
+        with LOCK:
+            day_obj = STATE["days"].setdefault(day_key, {})
+            any_lan_ok = False
+            last_lan_err = None
+            for s, val, lerr, extra in lan_results:
+                st = STATE["sensors"].setdefault(s["id"], {})
+                if val is not None:
+                    any_lan_ok = True
+                    _record_point(s, st, day_obj, at, t, in_rec, val, "lan")
+                    st["lanError"] = None
+                    if extra:
+                        meta = STATE["lanMeta"].setdefault(s["deviceId"], {})
+                        meta["lanVersion"] = extra["version"]
+                        if not meta.get("dpId"):
+                            meta["dpId"] = extra["dpId"]
+                else:
+                    last_lan_err = lerr
+                    st["lanError"] = lerr
+                    st["lastError"] = f"雲端：{st.get('cloudError') or '未啟用'} ｜ 廠內：{lerr}"
+                    st["source"] = "error"
+            if any_lan_ok:
+                STATE["lastLanOkAt"] = at
+                STATE["lastLanError"] = None
+            elif last_lan_err:
+                STATE["lastLanError"] = last_lan_err
+            save_state()
 
 
 def poll_loop():
@@ -368,10 +573,63 @@ def gen_mock_points(sensor, since, until, now):
     return pts, {"t": now, "v": mock_value(now, idx)}
 
 
+def build_dual_summary():
+    """組裝雙軌連線狀態摘要 (供 /api/dual 與 /api/readings 網頁顯示)。"""
+    with LOCK:
+        mode = STATE.get("dualMode", "auto")
+        sensors_info = []
+        active_sources = set()
+        for line in CFG["lines"]:
+            for s in line["sensors"]:
+                if not s["deviceId"]:
+                    continue
+                st = STATE["sensors"].get(s["id"], {})
+                info = get_lan_info(s)
+                src = st.get("source") or ("mock" if CFG["mock"] else "init")
+                active_sources.add(src)
+                sensors_info.append({
+                    "id": s["id"],
+                    "lineName": line["name"],
+                    "name": s["name"],
+                    "deviceId": s["deviceId"],
+                    "source": src,
+                    "hasLocalKey": bool(info["localKey"]),
+                    "localKeyMasked": mask_key(info["localKey"]),
+                    "lanIp": info["lanIp"],
+                    "lanVersion": info["lanVersion"],
+                    "dpId": info["dpId"],
+                    "cloudError": st.get("cloudError"),
+                    "lanError": st.get("lanError"),
+                    "lastOkAt": st.get("lastOkAt"),
+                })
+        if "lan" in active_sources and "cloud" in active_sources:
+            active_track = "hybrid"
+        elif "lan" in active_sources:
+            active_track = "lan"
+        elif "cloud" in active_sources:
+            active_track = "cloud"
+        elif mode == "lan":
+            active_track = "lan_wait"
+        else:
+            active_track = "fallback"
+        return {
+            "enabled": True,
+            "mode": mode,
+            "activeTrack": active_track,
+            "lastCloudOkAt": STATE.get("lastCloudOkAt"),
+            "lastCloudError": STATE.get("lastCloudError"),
+            "lastLanOkAt": STATE.get("lastLanOkAt"),
+            "lastLanError": STATE.get("lastLanError"),
+            "sensors": sensors_info,
+            "discovered": list(STATE.get("lanDiscovered", {}).values()),
+        }
+
+
 def build_readings(query):
     now = int(time.time() * 1000)
     rng, date_str, since, until, hours, step_min = resolve_window(query, now)
     line_filter = (query.get("line", [""])[0] or "").strip()
+    dual_summary = build_dual_summary()
     with LOCK:
         lines = [apply_line_preset(l) for l in CFG["lines"] if not line_filter or l["id"] == line_filter]
         out_lines = []
@@ -386,8 +644,8 @@ def build_readings(query):
                             code = eval_anomaly_code(r[0], r[1], r[4], s)
                             all_rows.append([r[0], r[1], r[2], r[3], code])
                 all_rows.sort(key=lambda x: x[0])
-                # 若本機還沒有雲端抓到的歷史點 (或該感測器未設定)，自動提供完整示範曲線方便本機測試介面
-                use_mock = CFG["mock"] or not all_rows
+                # 本機剛啟動尚無歷史點且處於示範/尚未抓到點時，可顯示本機示範線；一旦抓到真實資料立即顯示真實資料
+                use_mock = CFG["mock"] or (not all_rows and not s["deviceId"])
                 if use_mock:
                     pts, mock_latest = gen_mock_points(s, since, until, now)
                     latest = st.get("latest") or mock_latest
@@ -420,6 +678,7 @@ def build_readings(query):
                     "maxTemp": s["maxTemp"],
                     "configured": bool(s["deviceId"]) or use_mock,
                     "stale": stale,
+                    "source": st.get("source") or ("mock" if use_mock else "init"),
                     "latest": latest,
                     "lastAlarmAt": st.get("lastAlarmAt"),
                     "alarmCooldownMin": CFG["alarmCooldownMin"],
@@ -445,6 +704,7 @@ def build_readings(query):
             "maxTemp": CFG["maxTemp"],
             "shoeCatalog": STATE.get("shoeCatalog", []),
             "lastRfid": STATE.get("lastRfid"),
+            "dualTrack": dual_summary,
             "range": rng,
             "date": date_str,
             "since": since,
@@ -474,7 +734,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/readings":
             return self.send_json(build_readings(query))
         if parsed.path == "/api/health":
-            return self.send_json({"ok": True, "localServer": True})
+            return self.send_json({"ok": True, "localServer": True, "dualTrack": build_dual_summary()})
+        if parsed.path == "/api/dual":
+            return self.handle_dual(query)
         if parsed.path == "/api/alarm":
             return self.send_json({"ok": True, "action": query.get("action", ["beep"])[0]})
         if parsed.path == "/api/preset":
@@ -507,7 +769,54 @@ class Handler(BaseHTTPRequestHandler):
                 query[k] = v
         if parsed.path == "/api/preset":
             return self.handle_preset(query)
+        if parsed.path == "/api/dual":
+            return self.handle_dual(query)
         return self.send_json({"ok": True})
+
+    def handle_dual(self, query):
+        act = (query.get("action", [""])[0] or "").strip()
+        if act == "setMode":
+            mode = (query.get("mode", ["auto"])[0] or "auto").strip().lower()
+            if mode not in ("auto", "cloud", "lan"):
+                return self.send_json({"ok": False, "error": "mode 須為 auto / cloud / lan"}, 400)
+            with LOCK:
+                STATE["dualMode"] = mode
+                save_state()
+            poll_once()
+            return self.send_json({"ok": True, "dualTrack": build_dual_summary()})
+
+        if act == "scanLan":
+            discovered = run_lan_scan(timeout_sec=3.5)
+            poll_once()
+            return self.send_json({"ok": True, "discovered": list(discovered.values()), "dualTrack": build_dual_summary()})
+
+        if act == "syncKeys":
+            res = sync_local_keys_from_cloud(force=True)
+            return self.send_json({**res, "dualTrack": build_dual_summary()})
+
+        if act == "setSensorLan":
+            sid = (query.get("sensor", [""])[0] or "").strip()
+            sensor = next((x for x in CFG["sensors"] if x["id"] == sid), None)
+            if not sensor or not sensor["deviceId"]:
+                return self.send_json({"ok": False, "error": "找不到指定感測點或尚未設定 Device ID"}, 400)
+            dev_id = sensor["deviceId"]
+            lan_ip = (query.get("lanIp", [""])[0] or "").strip()
+            local_key = (query.get("localKey", [""])[0] or "").strip()
+            lan_ver = (query.get("lanVersion", ["auto"])[0] or "auto").strip()
+            dp_id = (query.get("dpId", [""])[0] or "").strip()
+            with LOCK:
+                meta = STATE["lanMeta"].setdefault(dev_id, {})
+                if lan_ip:
+                    meta["lanIp"] = lan_ip
+                if local_key:
+                    meta["localKey"] = local_key
+                meta["lanVersion"] = lan_ver
+                meta["dpId"] = dp_id
+                save_state()
+            poll_once()
+            return self.send_json({"ok": True, "dualTrack": build_dual_summary()})
+
+        return self.send_json({"ok": True, "dualTrack": build_dual_summary()})
 
     def handle_preset(self, query):
         act = (query.get("action", [""])[0] or "").strip()
@@ -540,8 +849,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    t = threading.Thread(target=poll_loop, daemon=True)
-    t.start()
+    threading.Thread(target=lan_discovery_loop, daemon=True).start()
+    threading.Thread(target=poll_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
-    print(f"本機溫度監控已啟動：http://localhost:{CFG['port']}  (內網網址：http://10.35.39.51:{CFG['port']})", flush=True)
+    print(f"雙軌溫度監控已啟動：http://localhost:{CFG['port']}  (模式：{STATE['dualMode']}，雲端優先 → 失敗自動切換廠內 Wi-Fi)", flush=True)
     srv.serve_forever()
