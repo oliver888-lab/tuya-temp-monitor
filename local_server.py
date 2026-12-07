@@ -83,6 +83,7 @@ def get_config():
         "tempCode": os.environ.get("TEMP_CODE", ""),
         "divisor": float(env_num("TEMP_DIVISOR", 10.0)) or 10.0,
         "dualMode": (os.environ.get("DUAL_MODE") or "auto").strip().lower(),
+        "cloudSyncUrl": (os.environ.get("CLOUD_SYNC_URL") or "https://sgv-temp-morniter.netlify.app").rstrip("/"),
         "tuya": {
             "accessId": os.environ.get("TUYA_ACCESS_ID", "").strip(),
             "accessSecret": os.environ.get("TUYA_ACCESS_SECRET", "").strip(),
@@ -523,8 +524,92 @@ def poll_once():
             save_state()
 
 
+def has_today_gaps():
+    """檢查今天 07:00~目前之間，已設定的感測點是否出現超過 1 分鐘的缺口。"""
+    now = int(time.time() * 1000)
+    today0 = local_day_start(now)
+    start_ts = today0 + 7 * 3600_000
+    end_ts = min(today0 + 19 * 3600_000, ((now // MINUTE_MS) - 1) * MINUTE_MS)
+    if end_ts <= start_ts:
+        return False
+    expected_mins = int((end_ts - start_ts) // MINUTE_MS)
+    active = [s for s in CFG["sensors"] if s["deviceId"]]
+    with LOCK:
+        for s in active:
+            seen = set()
+            for day_rows in STATE.get("days", {}).values():
+                for r in day_rows.get(s["id"], []):
+                    if start_ts <= r[0] <= end_ts:
+                        seen.add(r[0])
+            if len(seen) < expected_mins - 1:
+                return True
+    return False
+
+
+_SYNC_LOCK = threading.Lock()
+
+
+def sync_gaps_from_cloud(days_back=2):
+    """自動向 Netlify 雲端拉取缺失的分鐘點位並無縫補進 data/state.json (不覆蓋既有本機點位)。"""
+    base = CFG.get("cloudSyncUrl") or ""
+    if not base or base == "0" or CFG["mock"]:
+        return 0
+    if not _SYNC_LOCK.acquire(blocking=False):
+        return 0
+    added = 0
+    try:
+        tz_offset = datetime.fromtimestamp(time.time() + TZ_MS / 1000, tz=timezone.utc).date()
+        for offset in range(days_back):
+            ds = datetime.fromtimestamp(
+                (datetime(tz_offset.year, tz_offset.month, tz_offset.day, tzinfo=timezone.utc).timestamp()) - offset * 86400,
+                tz=timezone.utc,
+            ).strftime("%Y-%m-%d")
+            try:
+                req = urllib.request.Request(f"{base}/api/readings?date={ds}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except Exception:
+                continue
+            with LOCK:
+                for line in data.get("lines", []):
+                    for s in line.get("sensors", []):
+                        sid = s["id"]
+                        pts = s.get("points") or []
+                        if not pts:
+                            continue
+                        for p in pts:
+                            utc_day = datetime.fromtimestamp(p[0] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+                            bucket = STATE["days"].setdefault(utc_day, {})
+                            rows = bucket.setdefault(sid, [])
+                            by_t = {r[0]: r for r in rows}
+                            if p[0] not in by_t:
+                                by_t[p[0]] = [p[0], p[1], p[2], p[3], p[4]]
+                                added += 1
+                            bucket[sid] = sorted(by_t.values(), key=lambda x: x[0])
+                if added:
+                    STATE["lastBackfillAt"] = int(time.time() * 1000)
+                    STATE["lastBackfillAdded"] = added
+                    save_state()
+    finally:
+        _SYNC_LOCK.release()
+    return added
+
+
 def poll_loop():
+    last_tick = time.time()
+    last_sweep = 0.0
     while True:
+        now_s = time.time()
+        # 偵測電腦休眠剛喚醒 (距離上次取樣超過 110 秒) → 立即背景自動補洞！
+        if now_s - last_tick > 110.0:
+            threading.Thread(target=sync_gaps_from_cloud, args=(2,), daemon=True).start()
+            last_sweep = now_s
+        elif now_s - last_sweep >= 600.0 and has_today_gaps():
+            # 每 10 分鐘自動巡檢一次：只要今日有任何缺點，自動從雲端補齊
+            threading.Thread(target=sync_gaps_from_cloud, args=(1,), daemon=True).start()
+            last_sweep = now_s
+        last_tick = now_s
+
         try:
             poll_once()
         except Exception:
@@ -867,8 +952,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=sync_gaps_from_cloud, args=(2,), daemon=True).start()
     threading.Thread(target=lan_discovery_loop, daemon=True).start()
     threading.Thread(target=poll_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
-    print(f"雙軌溫度監控已啟動：http://localhost:{CFG['port']}  (模式：{STATE['dualMode']}，雲端優先 → 失敗自動切換廠內 Wi-Fi)", flush=True)
+    print(f"雙軌溫度監控已啟動：http://localhost:{CFG['port']}  (模式：{STATE['dualMode']}，雲端優先 → 失敗自動切換廠內 Wi-Fi，含自動補洞同步)", flush=True)
     srv.serve_forever()
