@@ -5,7 +5,6 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>成型產線溫度監控</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" onerror="this.onerror=null;this.src='https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'"></script>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#6b7684; --drop:#dc2626; --spike:#d97706; --border:#e3e6ea; --alert-bg:#fef2f2;
           --s0:#2563eb; --s1:#059669; --s2:#9333ea; --accent:#2563eb; --limit:#ef4444; --rest-bg:rgba(148,163,184,0.13); }
@@ -251,78 +250,7 @@ function isAlertClock(ts, tzOffsetMin) {
   return (m >= 450 && m <= 680) || (m >= 750 && m <= 1110);
 }
 
-// Chart.js 外掛：
-// 1. beforeDraw：在非作業/休息時段 (07:30 以前、11:20~12:30 午休、18:30 以後) 鋪上極淺的淺灰色背景，並在下方座標軸旁標註「(休息)」
-// 2. afterDraw：畫出 45°C 下限與 55°C 上限紅色虛線
-const limitLinesPlugin = {
-  id: 'limitLines',
-  beforeDraw(chart) {
-    const { ctx, chartArea, scales } = chart;
-    if (!chartArea || !scales.x) return;
-    const minX = scales.x.min;
-    const maxX = scales.x.max;
-    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX - minX > 3 * 86400000) return; // 本週多日圖不畫單日色塊
-    const tz = chart.options.plugins.limitLines?.tzOffsetMin ?? 420;
-    const isBig = !!chart.options.plugins.limitLines?.big;
-    const tzMs = tz * 60000;
-    const day0 = Math.floor((minX + tzMs) / 86400000) * 86400000 - tzMs;
-    const atMin = (m) => day0 + m * 60000;
-    // 三個非作業時段：07:00~07:30 (預熱/未作業)、11:20~12:30 (午休)、18:30~19:00 (收工)
-    const zones = [
-      [atMin(7 * 60), atMin(7 * 60 + 30), '07:30前 (休息)'],
-      [atMin(11 * 60 + 20), atMin(12 * 60 + 30), '11:20~12:30 (休息)'],
-      [atMin(18 * 60 + 30), atMin(19 * 60), '18:30後 (休息)'],
-    ];
-    ctx.save();
-    const restBg = css('--rest-bg') || 'rgba(148,163,184,0.13)';
-    const mutedColor = css('--muted') || '#6b7684';
-    for (const [zStart, zEnd, label] of zones) {
-      const s = Math.max(zStart, minX);
-      const e = Math.min(zEnd, maxX);
-      if (e <= s) continue;
-      const x1 = scales.x.getPixelForValue(s);
-      const x2 = scales.x.getPixelForValue(e);
-      ctx.fillStyle = restBg;
-      ctx.fillRect(x1, chartArea.top, x2 - x1, chartArea.bottom - chartArea.top);
-      // 在下方接近座標軸處標註「(休息)」
-      if (x2 - x1 >= 26) {
-        ctx.fillStyle = mutedColor;
-        ctx.font = (isBig ? '11px ' : '9.5px ') + 'system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        const text = isBig && x2 - x1 >= 78 ? label : '(休息)';
-        ctx.fillText(text, (x1 + x2) / 2, chartArea.bottom - (isBig ? 7 : 4));
-      }
-    }
-    ctx.restore();
-  },
-  afterDraw(chart) {
-    const { ctx, chartArea, scales } = chart;
-    if (!chartArea || !scales.y) return;
-    const minT = chart.options.plugins.limitLines?.minTemp ?? 45;
-    const maxT = chart.options.plugins.limitLines?.maxTemp ?? 55;
-    const isBig = !!chart.options.plugins.limitLines?.big;
-    ctx.save();
-    ctx.strokeStyle = css('--limit') || '#ef4444';
-    ctx.fillStyle = css('--limit') || '#ef4444';
-    ctx.lineWidth = isBig ? 1.5 : 1;
-    ctx.setLineDash([5, 4]);
-    ctx.font = (isBig ? '12px ' : '10px ') + 'system-ui, sans-serif';
-    for (const [val, label] of [[maxT, `上限 ${maxT}°C`], [minT, `下限 ${minT}°C`]]) {
-      const y = scales.y.getPixelForValue(val);
-      if (y >= chartArea.top && y <= chartArea.bottom) {
-        ctx.beginPath();
-        ctx.moveTo(chartArea.left, y);
-        ctx.lineTo(chartArea.right, y);
-        ctx.stroke();
-        if (isBig) ctx.fillText(label, chartArea.right - 62, y - 5);
-      }
-    }
-    ctx.restore();
-  },
-};
-if (typeof Chart !== 'undefined') Chart.register(limitLinesPlugin);
-
-// 把點轉成 Chart.js 資料；資料中斷處插入 null 讓線斷開
+// 把點轉成座標資料；資料中斷處插入 null 讓線斷開
 function lineData(pts, stepMin) {
   const out = [];
   pts.forEach((p, i) => {
@@ -331,48 +259,329 @@ function lineData(pts, stepMin) {
   });
   return out;
 }
-const lineSet = (label, c, width) => ({ label, data: [], borderColor: c, backgroundColor: c, borderWidth: width, pointRadius: 0, pointHoverRadius: 4, tension: 0.15, spanGaps: false });
-const tipLabel = (it) => { const p = it.raw.p; return p ? `${it.dataset.label} ${p[V].toFixed(1)} °C（${anomText(p[A])}，最低 ${p[MIN].toFixed(1)} – 最高 ${p[MAX].toFixed(1)}）` : ''; };
+const lineSet = (label, c, width) => ({ label, data: [], borderColor: c, backgroundColor: c, borderWidth: width });
 
+// ---- 零外部依賴內建 HTML5 Canvas 2D 圖表引擎 (不連任何 CDN，廠內斷外網也能毫秒繪圖) ----
 function makeChart(canvas, datasets, opts) {
-  if (typeof Chart === 'undefined') {
-    return { data: { datasets }, options: { scales: { x: {}, y: {} }, plugins: { limitLines: {} } }, update() {} };
-  }
-  return new Chart(canvas, {
-    type: 'line',
+  const isBig = !!opts.big;
+  const chart = {
     data: { datasets },
     options: {
-      responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
-      interaction: { mode: 'nearest', intersect: false },
-      scales: {
-        x: {
-          type: 'linear',
-          grid: { display: !!opts.big, color: css('--border') },
-          ticks: {
-            color: css('--muted'),
-            maxTicksLimit: opts.big ? 13 : 6,
-            callback: (v) => {
-              if (big.range === 'week' && opts.big) return full(v);
-              const t = hm(v);
-              if (opts.big && (t === '11:30' || t === '11:45' || t === '12:00' || t === '12:15')) return t + ' (休息)';
-              return t;
-            },
-          },
-        },
-        y: {
-          min: 20,
-          max: 65,
-          grid: { color: css('--border') },
-          ticks: { color: css('--muted'), stepSize: opts.big ? 5 : 15, callback: (v) => v + '°' },
-        },
-      },
-      plugins: {
-        limitLines: { minTemp: 45, maxTemp: 55, big: !!opts.big },
-        legend: { display: !!opts.big, labels: { color: css('--text'), usePointStyle: true, filter: (item) => item.datasetIndex < 3 } },
-        tooltip: { callbacks: { title: (items) => full(items[0].raw.x), label: tipLabel } },
-      },
+      scales: { x: { min: 0, max: 1 }, y: { min: 20, max: 65 } },
+      plugins: { limitLines: { minTemp: 45, maxTemp: 55, tzOffsetMin: 420, big: isBig } },
     },
+    _hoverX: null,
+    update() { draw(); },
+  };
+
+  function draw() {
+    const parent = canvas.parentElement;
+    if (!parent) return;
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    if (w < 10 || h < 10) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const borderColor = css('--border') || '#e3e6ea';
+    const mutedColor = css('--muted') || '#6b7684';
+    const textColor = css('--text') || '#1c2430';
+    const cardColor = css('--card') || '#ffffff';
+    const limitColor = css('--limit') || '#ef4444';
+    const restBg = css('--rest-bg') || 'rgba(148,163,184,0.13)';
+
+    const padL = isBig ? 42 : 32;
+    const padR = isBig ? 16 : 10;
+    const padT = isBig ? 34 : 8;
+    const padB = isBig ? 28 : 20;
+    const plotW = Math.max(10, w - padL - padR);
+    const plotH = Math.max(10, h - padT - padB);
+
+    const minX = chart.options.scales.x.min;
+    const maxX = chart.options.scales.x.max;
+    const minY = chart.options.scales.y.min ?? 20;
+    const maxY = chart.options.scales.y.max ?? 65;
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
+      ctx.restore();
+      return;
+    }
+    const x2px = (x) => padL + ((x - minX) / (maxX - minX)) * plotW;
+    const y2px = (y) => padT + ((maxY - y) / (maxY - minY)) * plotH;
+
+    // 1) 大圖上方圖例 (入楦前烘箱 / 過膠 / 活化)
+    if (isBig) {
+      ctx.font = '12px system-ui, -apple-system, sans-serif';
+      const items = chart.data.datasets.filter((d) => d.label);
+      const widths = items.map((d) => 20 + ctx.measureText(d.label).width + 16);
+      let curX = Math.max(padL, (w - widths.reduce((a, b) => a + b, 0)) / 2);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      items.forEach((d, idx) => {
+        ctx.fillStyle = d.borderColor;
+        ctx.beginPath();
+        ctx.arc(curX + 5, 14, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = textColor;
+        ctx.fillText(d.label, curX + 15, 14);
+        curX += widths[idx];
+      });
+    }
+
+    // 2) 非作業/休息時段極淺灰底色 (僅單日圖顯示)
+    if (maxX - minX <= 3 * 86400000) {
+      const tz = chart.options.plugins.limitLines?.tzOffsetMin ?? 420;
+      const tzMs = tz * 60000;
+      const day0 = Math.floor((minX + tzMs) / 86400000) * 86400000 - tzMs;
+      const atMin = (m) => day0 + m * 60000;
+      const zones = [
+        [atMin(7 * 60), atMin(7 * 60 + 30), '07:30前 (休息)'],
+        [atMin(11 * 60 + 20), atMin(12 * 60 + 30), '11:20~12:30 (休息)'],
+        [atMin(18 * 60 + 30), atMin(19 * 60), '18:30後 (休息)'],
+      ];
+      for (const [zStart, zEnd, label] of zones) {
+        const s = Math.max(zStart, minX);
+        const e = Math.min(zEnd, maxX);
+        if (e <= s) continue;
+        const x1 = x2px(s), x2 = x2px(e);
+        ctx.fillStyle = restBg;
+        ctx.fillRect(x1, padT, x2 - x1, plotH);
+        if (x2 - x1 >= 26) {
+          ctx.fillStyle = mutedColor;
+          ctx.font = (isBig ? '11px ' : '9.5px ') + 'system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(isBig && x2 - x1 >= 86 ? label : '(休息)', (x1 + x2) / 2, padT + plotH - (isBig ? 6 : 3));
+        }
+      }
+    }
+
+    // 3) Y 軸格線與溫度刻度 (20° ~ 65°)
+    const yStep = isBig ? 5 : 15;
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = mutedColor;
+    ctx.font = (isBig ? '11px ' : '10px ') + 'system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let yv = minY; yv <= maxY + 0.01; yv += yStep) {
+      const py = Math.round(y2px(yv)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(padL, py);
+      ctx.lineTo(padL + plotW, py);
+      ctx.stroke();
+      ctx.fillText(yv + '°', padL - 5, py);
+    }
+
+    // 4) X 軸時間刻度與垂直格線
+    const spanMs = maxX - minX;
+    let xTicks = [];
+    if (isBig && big.range === 'week') {
+      const n = 7;
+      for (let i = 0; i <= n; i++) xTicks.push(minX + (spanMs * i) / n);
+    } else if (isBig) {
+      // 07:00 ~ 19:00 每小時一格
+      const step = 3600000;
+      const first = Math.ceil(minX / step) * step;
+      for (let t = first; t <= maxX + 1000; t += step) xTicks.push(t);
+      if (!xTicks.length || xTicks[0] - minX > 1800000) xTicks.unshift(minX);
+    } else {
+      // 卡片小圖：均分 5 個整齊時間點 (07:30 ~ 18:00)
+      for (let i = 0; i <= 4; i++) xTicks.push(minX + (spanMs * i) / 4);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    xTicks.forEach((tv, idx) => {
+      const px = Math.round(x2px(tv)) + 0.5;
+      if (isBig) {
+        ctx.strokeStyle = borderColor;
+        ctx.beginPath();
+        ctx.moveTo(px, padT);
+        ctx.lineTo(px, padT + plotH);
+        ctx.stroke();
+      }
+      ctx.fillStyle = mutedColor;
+      const isWeek = isBig && big.range === 'week';
+      let lbl = isWeek ? full(tv) : hm(tv);
+      if (isBig && !isWeek && (lbl === '11:30' || lbl === '12:00')) lbl += ' (休息)';
+      if (idx === 0) ctx.textAlign = 'left';
+      else if (idx === xTicks.length - 1) ctx.textAlign = 'right';
+      else ctx.textAlign = 'center';
+      ctx.fillText(lbl, px, padT + plotH + 6);
+    });
+
+    // 5) 45°C 下限與 55°C 上限紅色虛線
+    const minT = chart.options.plugins.limitLines?.minTemp ?? 45;
+    const maxT = chart.options.plugins.limitLines?.maxTemp ?? 55;
+    ctx.save();
+    ctx.strokeStyle = limitColor;
+    ctx.fillStyle = limitColor;
+    ctx.lineWidth = isBig ? 1.5 : 1;
+    ctx.setLineDash([5, 4]);
+    ctx.font = (isBig ? '11.5px ' : '9.5px ') + 'system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    for (const [val, label] of [[maxT, `上限 ${maxT}°C`], [minT, `下限 ${minT}°C`]]) {
+      if (val >= minY && val <= maxY) {
+        const py = y2px(val);
+        ctx.beginPath();
+        ctx.moveTo(padL, py);
+        ctx.lineTo(padL + plotW, py);
+        ctx.stroke();
+        if (isBig) ctx.fillText(label, padL + plotW - 4, py - 4);
+      }
+    }
+    ctx.restore();
+
+    // 6) 畫溫度折線 (資料中斷處 null 自動斷開；只有單點時畫一個小圓點)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+    for (const ds of chart.data.datasets) {
+      const arr = ds.data || [];
+      if (!arr.length) continue;
+      ctx.strokeStyle = ds.borderColor;
+      ctx.fillStyle = ds.borderColor;
+      ctx.lineWidth = ds.borderWidth || 1.8;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      let started = false;
+      let segCount = 0;
+      let lastPt = null;
+      ctx.beginPath();
+      for (const pt of arr) {
+        if (pt.y == null || !Number.isFinite(pt.y)) {
+          if (started) {
+            ctx.stroke();
+            if (segCount === 1 && lastPt) {
+              ctx.beginPath();
+              ctx.arc(x2px(lastPt.x), y2px(lastPt.y), 2.8, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.beginPath();
+          }
+          started = false;
+          segCount = 0;
+          continue;
+        }
+        const px = x2px(pt.x);
+        const py = y2px(pt.y);
+        if (!started) {
+          ctx.moveTo(px, py);
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+        segCount++;
+        lastPt = pt;
+      }
+      if (started) {
+        ctx.stroke();
+        if (segCount === 1 && lastPt) {
+          ctx.beginPath();
+          ctx.arc(x2px(lastPt.x), y2px(lastPt.y), 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+
+    // 7) 滑鼠移上互動提示：小圓點 + 浮動數據框
+    if (chart._hoverX != null && chart._hoverX >= padL && chart._hoverX <= padL + plotW) {
+      const targetTs = minX + ((chart._hoverX - padL) / plotW) * (maxX - minX);
+      const hits = [];
+      let bestTs = null;
+      let bestDist = Infinity;
+      for (const ds of chart.data.datasets) {
+        let best = null;
+        let dMin = Infinity;
+        for (const pt of ds.data || []) {
+          if (pt.y == null) continue;
+          const dist = Math.abs(pt.x - targetTs);
+          if (dist < dMin) { dMin = dist; best = pt; }
+        }
+        if (best && dMin <= Math.max(spanMs * 0.08, 600000)) {
+          hits.push({ ds, pt: best });
+          if (dMin < bestDist) { bestDist = dMin; bestTs = best.x; }
+        }
+      }
+      if (hits.length && bestTs != null) {
+        const cx = x2px(bestTs);
+        ctx.save();
+        ctx.strokeStyle = mutedColor;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, padT);
+        ctx.lineTo(cx, padT + plotH);
+        ctx.stroke();
+        ctx.restore();
+
+        for (const { ds, pt } of hits) {
+          ctx.fillStyle = ds.borderColor;
+          ctx.strokeStyle = cardColor;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x2px(pt.x), y2px(pt.y), 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        const lines = [full(bestTs)];
+        for (const { ds, pt } of hits) {
+          const p = pt.p;
+          const lbl = ds.label || '溫度';
+          lines.push(p ? `${lbl}：${p[V].toFixed(1)} °C（${anomText(p[A], minT, maxT)}）` : `${lbl}：${pt.y.toFixed(1)} °C`);
+        }
+        ctx.font = '11.5px system-ui, -apple-system, sans-serif';
+        const boxW = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 18;
+        const boxH = lines.length * 17 + 10;
+        let bx = cx + 10;
+        if (bx + boxW > w - 4) bx = cx - boxW - 10;
+        bx = Math.max(4, bx);
+        let by = padT + 8;
+        if (by + boxH > padT + plotH) by = Math.max(4, padT + plotH - boxH);
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 26, 36, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 6) : ctx.rect(bx, by, boxW, boxH);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        lines.forEach((l, i) => ctx.fillText(l, bx + 9, by + 6 + i * 17));
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    chart._hoverX = e.clientX - rect.left;
+    draw();
   });
+  canvas.addEventListener('mouseleave', () => {
+    chart._hoverX = null;
+    draw();
+  });
+  if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
+    new ResizeObserver(() => draw()).observe(canvas.parentElement);
+  }
+  return chart;
 }
 
 function build(d) {
