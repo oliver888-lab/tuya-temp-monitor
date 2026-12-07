@@ -529,7 +529,15 @@ def poll_loop():
             poll_once()
         except Exception:
             pass
-        time.sleep(CFG["pollSec"])
+        # 對齊每分鐘整點後第 5 秒取樣，避免 sleep(60) 加上連線耗時累積飄移導致偶爾漏掉一整分鐘
+        if CFG["pollSec"] == 60:
+            now_s = time.time()
+            wait = 60.0 - ((now_s - 5.0) % 60.0)
+            if wait < 5.0:
+                wait += 60.0
+            time.sleep(wait)
+        else:
+            time.sleep(CFG["pollSec"])
 
 
 def resolve_window(query, now):
