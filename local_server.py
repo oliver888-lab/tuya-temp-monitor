@@ -416,14 +416,23 @@ def poll_once():
     if not active or CFG["mock"]:
         return
 
-    # 1) 第一軌：塗鴉雲端 (mode 为 auto 或 cloud 時執行)
+    # 1) 第一軌：塗鴉雲端 (mode 為 auto 或 cloud 時執行)
     cloud_map = {}
     cloud_err = None
     if mode in ("auto", "cloud") and CFG["tuya"]["accessId"] and CFG["tuya"]["accessSecret"]:
+        unique_ids = sorted({s["deviceId"] for s in active})
         try:
-            ids = ",".join(sorted({s["deviceId"] for s in active}))
-            res = tuya_authed(f"/v1.0/devices/status?device_ids={ids}") or []
-            cloud_map = {d["id"]: d.get("status", []) for d in res if "id" in d}
+            res = tuya_authed(f"/v1.0/devices/status?device_ids={','.join(unique_ids)}") or []
+            if isinstance(res, list):
+                for d in res:
+                    if isinstance(d, dict) and d.get("id"):
+                        cloud_map[d["id"]] = d.get("status", [])
+            # 若批次端點未回傳部分裝置，退回單台端點 /v1.0/devices/{id}/status
+            for did in unique_ids:
+                if did not in cloud_map:
+                    st_list = tuya_authed(f"/v1.0/devices/{urllib.parse.quote(did)}/status")
+                    if isinstance(st_list, list):
+                        cloud_map[did] = st_list
             with LOCK:
                 STATE["lastCloudOkAt"] = now
                 STATE["lastCloudError"] = None

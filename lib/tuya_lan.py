@@ -549,7 +549,7 @@ def _query_v35(ip: str, dev_id: str, key: bytes, port: int = 6668, timeout: floa
         return _extract_json_dps(plain)
 
 
-def query_device_dps(ip: str, dev_id: str, local_key: str, version: str = "auto", port: int = 6668, timeout: float = 4.0):
+def query_device_dps(ip: str, dev_id: str, local_key: str, version: str = "auto", port: int = 6668, timeout: float = 5.0):
     """直接透過廠內 Wi-Fi TCP 6668 查詢裝置 DP 數值。回傳 (dps_dict, used_version)。"""
     if not ip or not local_key:
         raise ValueError("缺少裝置內網 IP 或 localKey")
@@ -559,13 +559,14 @@ def query_device_dps(ip: str, dev_id: str, local_key: str, version: str = "auto"
 
     ver_order = []
     if version and version != "auto":
-        ver_order.append(str(version))
-    for v in ("3.4", "3.5", "3.3"):
+        # 已知協定版本 (例如 UDP 廣播已確認為 3.3)：優先對同版本重試一次，再嘗試其他版本
+        ver_order.extend([str(version), str(version)])
+    for v in ("3.3", "3.4", "3.5"):
         if v not in ver_order:
             ver_order.append(v)
 
     last_err = None
-    for v in ver_order:
+    for idx, v in enumerate(ver_order):
         try:
             if v == "3.3":
                 return _query_v33(ip, dev_id, key, port=port, timeout=timeout), "3.3"
@@ -575,6 +576,8 @@ def query_device_dps(ip: str, dev_id: str, local_key: str, version: str = "auto"
                 return _query_v35(ip, dev_id, key, port=port, timeout=timeout), "3.5"
         except Exception as err:
             last_err = err
+            if idx == 0 and len(ver_order) > 1 and ver_order[1] == v:
+                time.sleep(0.4)
     raise RuntimeError(f"廠內直連 {ip}:{port} 失敗 ({last_err})")
 
 
