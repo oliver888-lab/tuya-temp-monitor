@@ -653,15 +653,16 @@ def build_readings(query):
                             code = eval_anomaly_code(r[0], r[1], r[4], s)
                             all_rows.append([r[0], r[1], r[2], r[3], code])
                 all_rows.sort(key=lambda x: x[0])
-                # 本機剛啟動尚無歷史點且處於示範/尚未抓到點時，可顯示本機示範線；一旦抓到真實資料立即顯示真實資料
-                use_mock = CFG["mock"] or (not all_rows and not s["deviceId"])
+                # 僅在全域示範模式 (MOCK=1 或完全沒設定任何裝置) 時才產生假資料；
+                # 正式模式下，尚未填 Device ID 的 8 個感測點保持空值顯示「尚未設定裝置」。
+                use_mock = CFG["mock"]
                 if use_mock:
                     pts, mock_latest = gen_mock_points(s, since, until, now)
                     latest = st.get("latest") or mock_latest
                     stale = False
                 else:
                     pts = all_rows
-                    latest = st.get("latest")
+                    latest = st.get("latest") if s["deviceId"] else None
                     stale = bool(s["deviceId"]) and (not st.get("lastOkAt") or now - st["lastOkAt"] > 180_000)
                 if step_min > 1 and pts:
                     step_ms = step_min * MINUTE_MS
