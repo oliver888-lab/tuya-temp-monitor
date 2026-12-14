@@ -17,7 +17,24 @@
   main { max-width: 1320px; margin: 0 auto; padding: 16px 16px 40px; }
   header { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px 16px; }
   h1 { font-size: 1.2rem; margin: 0; font-weight: 600; }
-  .head-right { text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
+  .head-right { text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+  .head-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
+  .btn-report { border:1px solid var(--accent); background:rgba(37,99,235,.08); color:var(--accent); padding:4px 10px; border-radius:8px; cursor:pointer; font-size:.8rem; font-weight:600; white-space:nowrap; }
+  .btn-report:hover { background:var(--accent); color:#fff; }
+  .rep-hero { background:var(--bg); border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  .rep-hero .rep-title { font-size:1.05rem; font-weight:700; margin:0 0 8px; }
+  .rep-hero ul { margin:0; padding-left:18px; font-size:.88rem; line-height:1.55; }
+  .rep-hero li { margin-bottom:4px; }
+  .rep-grid { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; margin:12px 0; }
+  @media (max-width: 720px) { .rep-grid { grid-template-columns: repeat(2, 1fr); } }
+  .rep-card { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px; }
+  .rep-card .rc-label { font-size:.76rem; color:var(--muted); margin-bottom:4px; }
+  .rep-card .rc-num { font-size:1.45rem; font-weight:700; font-variant-numeric: tabular-nums; }
+  .rep-card .rc-num.ok { color:#059669; }
+  .rep-card .rc-num.warm { color:var(--spike); }
+  .rep-card .rc-sub { font-size:.75rem; color:var(--muted); margin-top:4px; line-height:1.35; }
+  .rep-chart { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-top:10px; }
+  .rep-chart svg { width:100%; height:auto; display:block; }
   .status { font-size:.85rem; color:var(--muted); }
   .status.bad { color: var(--drop); font-weight:600; }
   .rules { font-size:.78rem; color:var(--muted); }
@@ -112,7 +129,10 @@
   <header>
     <h1 id="title">成型產線溫度監控</h1>
     <div class="head-right">
-      <div class="status" id="status">連線中…</div>
+      <div class="head-top">
+        <div class="status" id="status">連線中…</div>
+        <button class="btn-report" id="reportBtn" type="button" title="查看爐內溫度計與現場大底實測的精簡對比驗證結論">📊 對比報告</button>
+      </div>
       <div class="rules" id="rules">標準 45~55°C · 警示 07:30~11:20、12:30~18:30</div>
     </div>
   </header>
@@ -191,6 +211,116 @@
     <button class="btn" type="button" id="shoeResetBtn">恢復預設 (45~55°C)</button>
     <button class="btn on" type="button" id="shoeSaveBtn">儲存並套用</button>
   </div>
+</dialog>
+
+<dialog id="reportDlg" style="width:min(820px, 95vw)">
+  <div class="dhead">
+    <h3>📊 實測對比報告：爐內溫度計 vs 大底實測（11/25～11/26）</h3>
+    <button class="btn" id="reportClose">✕ 關閉</button>
+  </div>
+
+  <div class="rep-hero">
+    <div class="rep-title">核心結論：加工穩定時，爐內溫度計可信賴 → <code>爐內溫度 − 約 3～4 °C ≈ 大底／中底溫度</code></div>
+    <ul>
+      <li><b>系統本身準確穩定</b>：穩定運轉時，爐內溫度計全程平穩落在 45～55 °C 內。單隻大底／中底實測偶有起伏，主因是<b>進烘箱前的原始溫度、爐內照射時間與燈管位置</b>影響，並非溫度計不準。</li>
+      <li><b>早上剛開機讀值偏低不用慌</b>：冷機開機時燈管直射大底升溫快，而溫度計位於烘箱外側升溫較慢（早上約 74 分、午休復機約 20 分進入穩定）。暖機期間大底實際溫度反而比溫度計<b>高約 10 °C</b>，開機初期由現場手持量測確認即可。</li>
+      <li><b>下午穩定後換算最準確</b>：運轉穩定後（尤其下午實測差值 <b>+3.3 °C</b>、午休復機 <b>+2.8 °C</b>），直接將<b>爐內顯示溫度減去 3～4 °C</b>，即可代表大底／中底實際到達的活化溫度。</li>
+    </ul>
+  </div>
+
+  <div class="rep-grid">
+    <div class="rep-card">
+      <div class="rc-label">早上開機暖機（07:45～07:50）</div>
+      <div class="rc-num warm">-10.1 °C</div>
+      <div class="rc-sub">爐內 36.2°C ／ 大底 46.3°C（14 筆）<br>大底升溫快，早盤低讀值免緊張</div>
+    </div>
+    <div class="rep-card">
+      <div class="rc-label">上午穩定運轉（10:02～10:06）</div>
+      <div class="rc-num ok">+5.0 °C</div>
+      <div class="rc-sub">爐內 51.0°C ／ 大底 46.0°C（13 筆）<br>全程穩定落於加工區間內</div>
+    </div>
+    <div class="rep-card">
+      <div class="rc-label">下午穩定運轉（13:39～13:47）</div>
+      <div class="rc-num ok">+3.3 °C</div>
+      <div class="rc-sub">爐內 49.5°C ／ 大底 46.2°C（17 筆）<br>爐內 − 3～4°C ≈ 大底實測</div>
+    </div>
+    <div class="rep-card">
+      <div class="rc-label">午休後復機（12:38 後）</div>
+      <div class="rc-num ok">+2.8 °C</div>
+      <div class="rc-sub">爐內 46.2°C ／ 大底 43.4°C（9 筆）<br>復機約 20 分鐘即回穩</div>
+    </div>
+  </div>
+
+  <div class="rep-chart">
+    <div style="font-size:.82rem;font-weight:600;margin-bottom:6px">11/26 全天爐內曲線（藍線）vs 現場大底實測（綠點）趨勢示意</div>
+    <svg viewBox="0 0 740 190" role="img" aria-label="爐內溫度計與大底實測對比圖">
+      <!-- 灰底午休 11:20~12:30 -->
+      <rect x="430" y="16" width="112" height="142" fill="rgba(148,163,184,0.16)"/>
+      <text x="486" y="152" text-anchor="middle" font-size="11" fill="#6b7684">午休</text>
+      <!-- 水平格線與 Y 軸刻度 (15°~55°) -->
+      <g stroke="#e3e6ea" stroke-width="1">
+        <line x1="42" y1="20" x2="720" y2="20"/>
+        <line x1="42" y1="54" x2="720" y2="54"/>
+        <line x1="42" y1="88" x2="720" y2="88"/>
+        <line x1="42" y1="122" x2="720" y2="122"/>
+        <line x1="42" y1="158" x2="720" y2="158"/>
+      </g>
+      <g font-size="10.5" fill="#6b7684" text-anchor="end">
+        <text x="36" y="24">55°</text>
+        <text x="36" y="58">45°</text>
+        <text x="36" y="92">35°</text>
+        <text x="36" y="126">25°</text>
+        <text x="36" y="162">15°</text>
+      </g>
+      <!-- 上下限紅虛線 55°C / 45°C -->
+      <g stroke="#ef4444" stroke-width="1.2" stroke-dasharray="5,4">
+        <line x1="42" y1="20" x2="720" y2="20"/>
+        <line x1="42" y1="54" x2="720" y2="54"/>
+      </g>
+      <text x="716" y="15" text-anchor="end" font-size="10.5" fill="#ef4444">上限 55°C</text>
+      <text x="716" y="66" text-anchor="end" font-size="10.5" fill="#ef4444">下限 45°C</text>
+      <!-- 關鍵時間虛線 -->
+      <g stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3">
+        <line x1="86" y1="16" x2="86" y2="158"/>
+        <line x1="206" y1="16" x2="206" y2="158"/>
+        <line x1="542" y1="16" x2="542" y2="158"/>
+        <line x1="578" y1="16" x2="578" y2="158"/>
+      </g>
+      <g font-size="10" fill="#6b7684">
+        <text x="90" y="30">開機 07:40</text>
+        <text x="210" y="30">穩定 08:54 (74分)</text>
+        <text x="546" y="30">復機 12:30</text>
+        <text x="582" y="42">穩定 12:50 (20分)</text>
+      </g>
+      <!-- 藍色爐內溫度計曲線 -->
+      <polyline fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"
+        points="44,144 84,144 92,102 104,76 122,60 156,48 206,39 270,35 320,34 385,36 430,39 486,62 542,72 560,50 578,40 640,38 714,40"/>
+      <!-- 現場大底實測綠點（三時段代表點） -->
+      <g fill="#059669" fill-opacity="0.82" stroke="#ffffff" stroke-width="1">
+        <!-- 07:45~07:50 暖機大底實測 43~50°C (比溫度計高) -->
+        <circle cx="94" cy="48" r="3.8"/><circle cx="96" cy="59" r="3.8"/><circle cx="98" cy="43" r="3.8"/>
+        <circle cx="100" cy="50" r="3.8"/><circle cx="102" cy="47" r="3.8"/>
+        <!-- 10:02~10:06 上午穩定 42~49°C (低於藍線約 5°C) -->
+        <circle cx="316" cy="49" r="3.8"/><circle cx="318" cy="42" r="3.8"/><circle cx="320" cy="52" r="3.8"/>
+        <circle cx="322" cy="56" r="3.8"/><circle cx="324" cy="61" r="3.8"/>
+        <!-- 13:39~13:47 下午穩定 44~49°C (低於藍線約 3.3°C) -->
+        <circle cx="662" cy="41" r="3.8"/><circle cx="666" cy="47" r="3.8"/><circle cx="670" cy="51" r="3.8"/>
+        <circle cx="674" cy="54" r="3.8"/><circle cx="678" cy="50" r="3.8"/>
+      </g>
+      <!-- X 軸時間 -->
+      <g font-size="10.5" fill="#6b7684" text-anchor="middle">
+        <text x="112" y="176">08:00</text>
+        <text x="210" y="176">09:00</text>
+        <text x="308" y="176">10:00</text>
+        <text x="406" y="176">11:00</text>
+        <text x="504" y="176">12:00</text>
+        <text x="602" y="176">13:00</text>
+        <text x="688" y="176">13:50</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="note">量測位置：貼合線活化烘箱出口（以 EXERGEN / OPTEX 手持紅外線溫度計實測大底後跟與中心，共 53 筆有效樣本）。差值＝爐內溫度計 − 大底實測。</div>
 </dialog>
 
 <dialog id="dualDlg" style="width:min(760px, 95vw)">
@@ -1063,6 +1193,9 @@ $('anomalies').addEventListener('click', (e) => {
 });
 $('bigClose').addEventListener('click', () => $('big').close());
 $('big').addEventListener('click', (e) => { if (e.target === $('big')) $('big').close(); });
+$('reportBtn').addEventListener('click', () => $('reportDlg').showModal());
+$('reportClose').addEventListener('click', () => $('reportDlg').close());
+$('reportDlg').addEventListener('click', (e) => { if (e.target === $('reportDlg')) $('reportDlg').close(); });
 
 async function refresh() {
   try {
