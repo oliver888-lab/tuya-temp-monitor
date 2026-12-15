@@ -1,6 +1,42 @@
 {
-  "_說明": "產線與感測點設定。name 可自由改；deviceId 填塗鴉的 Device ID，留空代表尚未安裝。可選欄位：tempCode、divisor、threshold (覆蓋 .env 的預設)。",
+  "_說明": "產線與感測點設定。name 可自由改；deviceId 填塗鴉的 Device ID，留空代表尚未安裝。可選欄位：tempCode、divisor、threshold、minTemp、maxTemp (覆蓋 .env 的預設)。",
   "lines": [
+    {
+      "id": "semi",
+      "name": "半成品貼合區",
+      "sensors": [
+        {
+          "id": "semi-s1",
+          "name": "半成品貼合烘箱",
+          "deviceId": "a39770d545d407d154x9ra",
+          "minTemp": 50,
+          "maxTemp": 60
+        }
+      ]
+    },
+    {
+      "id": "line2",
+      "name": "A2 線",
+      "sensors": [
+        {
+          "id": "line1-s3",
+          "name": "貼合烘箱",
+          "deviceId": "a370b732376574a5aeltn4",
+          "minTemp": 45,
+          "maxTemp": 55
+        },
+        {
+          "id": "line2-s1",
+          "name": "入楦前烘箱",
+          "deviceId": ""
+        },
+        {
+          "id": "line2-s2",
+          "name": "過膠",
+          "deviceId": ""
+        }
+      ]
+    },
     {
       "id": "line1",
       "name": "A1 線",
@@ -16,29 +52,8 @@
           "deviceId": ""
         },
         {
-          "id": "line1-s3",
-          "name": "活化",
-          "deviceId": "a370b732376574a5aeltn4"
-        }
-      ]
-    },
-    {
-      "id": "line2",
-      "name": "A2 線",
-      "sensors": [
-        {
-          "id": "line2-s1",
-          "name": "入楦前烘箱",
-          "deviceId": ""
-        },
-        {
-          "id": "line2-s2",
-          "name": "過膠",
-          "deviceId": ""
-        },
-        {
-          "id": "line2-s3",
-          "name": "活化",
+          "id": "line1-s4",
+          "name": "貼合烘箱",
           "deviceId": ""
         }
       ]
@@ -59,21 +74,8 @@
         },
         {
           "id": "line3-s3",
-          "name": "活化",
+          "name": "貼合烘箱",
           "deviceId": ""
-        }
-      ]
-    },
-    {
-      "id": "semi",
-      "name": "半成品貼合區",
-      "sensors": [
-        {
-          "id": "semi-s1",
-          "name": "半成品貼合烘箱",
-          "deviceId": "a39770d545d407d154x9ra",
-          "minTemp": 50,
-          "maxTemp": 60
         }
       ]
     }
