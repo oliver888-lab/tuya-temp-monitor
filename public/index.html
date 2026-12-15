@@ -439,8 +439,10 @@ function makeChart(canvas, datasets, opts) {
 
     const minX = chart.options.scales.x.min;
     const maxX = chart.options.scales.x.max;
+    const minT = chart.options.plugins.limitLines?.minTemp ?? 45;
+    const maxT = chart.options.plugins.limitLines?.maxTemp ?? 55;
     const minY = chart.options.scales.y.min ?? 20;
-    const maxY = chart.options.scales.y.max ?? 65;
+    const maxY = Math.max(chart.options.scales.y.max ?? 65, maxT >= 65 ? maxT + 5 : 65);
     if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
       ctx.restore();
       return;
@@ -549,9 +551,7 @@ function makeChart(canvas, datasets, opts) {
       ctx.fillText(lbl, px, padT + plotH + 6);
     });
 
-    // 5) 45°C 下限與 55°C 上限紅色虛線
-    const minT = chart.options.plugins.limitLines?.minTemp ?? 45;
-    const maxT = chart.options.plugins.limitLines?.maxTemp ?? 55;
+    // 5) 下限與上限紅色虛線 (45~55°C 或該產線設定如 55~65°C)
     ctx.save();
     ctx.strokeStyle = limitColor;
     ctx.fillStyle = limitColor;
