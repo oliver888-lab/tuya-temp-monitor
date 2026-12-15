@@ -95,8 +95,8 @@ export default async (req) => {
       name: line.name,
       shoeName: line.shoeName || '',
       cardUid: line.cardUid || '',
-      minTemp: line.minTemp ?? cfg.minTemp,
-      maxTemp: line.maxTemp ?? cfg.maxTemp,
+      minTemp: line.minTemp ?? line.sensors[0]?.minTemp ?? cfg.minTemp,
+      maxTemp: line.maxTemp ?? line.sensors[0]?.maxTemp ?? cfg.maxTemp,
       sensors: line.sensors.map((sensor) => {
         let pts, latest, stale, lastAlarmAt;
         if (cfg.mock) {

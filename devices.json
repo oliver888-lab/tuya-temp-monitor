@@ -71,7 +71,9 @@
         {
           "id": "semi-s1",
           "name": "半成品貼合烘箱",
-          "deviceId": "a39770d545d407d154x9ra"
+          "deviceId": "a39770d545d407d154x9ra",
+          "minTemp": 50,
+          "maxTemp": 60
         }
       ]
     }

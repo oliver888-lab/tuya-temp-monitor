@@ -205,10 +205,12 @@ def mock_value(ts, i=0):
 
 def apply_line_preset(line):
     p = STATE.get("linePresets", {}).get(line["id"])
+    default_min = line["sensors"][0]["minTemp"] if line.get("sensors") else CFG["minTemp"]
+    default_max = line["sensors"][0]["maxTemp"] if line.get("sensors") else CFG["maxTemp"]
     if not p:
-        return {**line, "shoeName": "", "cardUid": "", "minTemp": CFG["minTemp"], "maxTemp": CFG["maxTemp"]}
-    min_t = float(p.get("minTemp") if p.get("minTemp") is not None else CFG["minTemp"])
-    max_t = float(p.get("maxTemp") if p.get("maxTemp") is not None else CFG["maxTemp"])
+        return {**line, "shoeName": "", "cardUid": "", "minTemp": default_min, "maxTemp": default_max}
+    min_t = float(p.get("minTemp") if p.get("minTemp") is not None else default_min)
+    max_t = float(p.get("maxTemp") if p.get("maxTemp") is not None else default_max)
     return {
         **line,
         "shoeName": p.get("shoeName", ""),
