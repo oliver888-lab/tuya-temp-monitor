@@ -55,18 +55,16 @@ export default async () => {
         else rows.push(toRow(p, code));
         st.prev = { t, v: value };
 
-        // 警報觸發與 30 分鐘冷卻判斷：
-        // 若在警示時段內發生異常 (code > 0)，且距離上次響鈴已滿 30 分鐘 → 發送 3.5 秒點放警報
-        if (code > 0) {
+        // 警報觸發與「嚴格 30 分鐘冷卻」判斷：
+        // 1) 僅在警示時段內真正超出上下限 (code === 3 過低 / code === 4 過高) 才推播塗鴉通知，
+        //    避免 45~55°C 正常範圍內升溫 ≥1°C 時誤發「too high」通知。
+        // 2) 不因溫度短暫回到 45.0°C 而重置冷卻計時，徹底避免在 45°C 邊界來回跳動時每 5~6 分鐘重複通知。
+        if (code === 3 || code === 4) {
           if (!st.lastAlarmAt || at - st.lastAlarmAt >= cooldownMs) {
             st.lastAlarmAt = at;
             st.lastAlarmCode = code;
             toAlarm.push({ sensor, value });
           }
-        } else {
-          // 溫度已恢復正常 (45~55°C 且無驟變) → 重置冷卻計時，下次若再發生異常可立即響鈴
-          st.lastAlarmAt = null;
-          st.lastAlarmCode = 0;
         }
       }
       st.latest = { t: at, v: value };
