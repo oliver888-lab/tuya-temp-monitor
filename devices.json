@@ -3,14 +3,14 @@
   "lines": [
     {
       "id": "semi",
-      "name": "半成品貼合區",
+      "name": "半成品下層",
       "sensors": [
         {
           "id": "semi-s1",
-          "name": "半成品貼合烘箱",
+          "name": "半成品下層烘箱",
           "deviceId": "a39770d545d407d154x9ra",
-          "minTemp": 55,
-          "maxTemp": 65
+          "minTemp": 40,
+          "maxTemp": 50
         }
       ]
     },
