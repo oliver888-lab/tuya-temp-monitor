@@ -195,6 +195,33 @@ class TestDualTrackFailover(unittest.TestCase):
             ls.STATE.clear()
             ls.STATE.update(orig_state)
 
+    def test_vault_aes_gcm_and_hmac_signature(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+        import local_server as ls
+
+        secret_obj = {"ingestKey": "deadbeef" * 8, "lanKeys": {"dev1": "1234567890abcdef"}}
+        blob = ls.encrypt_vault_bytes(secret_obj)
+        # Ensure plaintext secrets are NOT present in ciphertext
+        self.assertNotIn(b"1234567890abcdef", blob)
+        self.assertNotIn(b"deadbeef", blob)
+        self.assertEqual(ls.decrypt_vault_bytes(blob), secret_obj)
+
+        # Tampering 1 byte must fail GCM authentication tag
+        tampered = bytearray(blob)
+        tampered[-1] ^= 0x01
+        with self.assertRaises(ValueError):
+            ls.decrypt_vault_bytes(bytes(tampered))
+
+        # HMAC derivation & signing check
+        ik = ls.derive_ingest_key("sample-admin-key")
+        self.assertEqual(len(ik), 64)
+        self.assertNotEqual(ik, "sample-admin-key")
+        sig1 = ls.sign_ingest_request(ik, "1700000000000", '{"readings":[]}')
+        sig2 = ls.sign_ingest_request(ik, "1700000000000", '{"readings":[]}')
+        sig3 = ls.sign_ingest_request(ik, "1700000000001", '{"readings":[]}')
+        self.assertEqual(sig1, sig2)
+        self.assertNotEqual(sig1, sig3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

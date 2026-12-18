@@ -128,7 +128,70 @@ def get_config():
 CFG = get_config()
 TZ_MS = CFG["tzOffsetMin"] * 60_000
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
+VAULT_FILE = os.path.join(DATA_DIR, "vault.enc")
+_VAULT_MAGIC = b"SGVV1"
+_VAULT_PEPPER = b"SGV-Temp-Vault-AES128GCM-2026::v1"
 LOCK = threading.Lock()
+
+
+def _vault_kdf(salt: bytes) -> bytes:
+    secret = (os.environ.get("VAULT_PASS") or "").encode("utf-8") + _VAULT_PEPPER
+    return hashlib.pbkdf2_hmac("sha256", secret, salt, 100_000, dklen=16)
+
+
+def encrypt_vault_bytes(obj: dict) -> bytes:
+    """以 PBKDF2-HMAC-SHA256 + AES-128-GCM 加密敏感金鑰（隨機 salt + 隨機 IV + GCM 完整性驗證碼）。"""
+    salt = os.urandom(16)
+    iv = os.urandom(12)
+    key = _vault_kdf(salt)
+    pt = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ct, tag = tuya_lan.aes_gcm_encrypt(key, iv, pt, aad=_VAULT_MAGIC + salt)
+    return _VAULT_MAGIC + salt + iv + tag + ct
+
+
+def decrypt_vault_bytes(blob: bytes) -> dict:
+    if len(blob) < 5 + 16 + 12 + 16 or not blob.startswith(_VAULT_MAGIC):
+        raise ValueError("無效的加密保險箱格式")
+    salt = blob[5:21]
+    iv = blob[21:33]
+    tag = blob[33:49]
+    ct = blob[49:]
+    key = _vault_kdf(salt)
+    pt = tuya_lan.aes_gcm_decrypt(key, iv, ct, tag, aad=_VAULT_MAGIC + salt)
+    return json.loads(pt.decode("utf-8"))
+
+
+def load_vault() -> dict:
+    if os.path.exists(VAULT_FILE):
+        try:
+            with open(VAULT_FILE, "rb") as f:
+                return decrypt_vault_bytes(f.read())
+        except Exception:
+            pass
+    return {}
+
+
+VAULT = load_vault()
+
+
+def derive_ingest_key(admin_key: str) -> str:
+    """從 ADMIN_KEY 單向派生唯寫推送金鑰（HMAC-SHA256），即使外洩也無法反推 ADMIN_KEY。"""
+    if not admin_key:
+        return ""
+    return hmac.new(admin_key.encode("utf-8"), b"sgv-ingest-v1", hashlib.sha256).hexdigest()
+
+
+def get_ingest_key() -> str:
+    if VAULT.get("ingestKey"):
+        return str(VAULT["ingestKey"]).strip()
+    dedicated = (os.environ.get("INGEST_KEY") or os.environ.get("CLOUD_INGEST_KEY") or "").strip()
+    if dedicated:
+        return dedicated
+    return derive_ingest_key(CFG.get("cloudPushKey") or "")
+
+
+def sign_ingest_request(ingest_key: str, ts_str: str, raw_body: str) -> str:
+    return hmac.new(ingest_key.encode("utf-8"), f"{ts_str}.{raw_body}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def load_state():
@@ -223,12 +286,13 @@ def apply_line_preset(line):
 
 
 def get_lan_info(sensor):
-    """合併 devices.json、快取 lanMeta 與 UDP 自動掃描結果。"""
+    """合併加密保險箱 (vault.enc)、devices.json、快取 lanMeta 與 UDP 自動掃描結果。"""
     dev_id = sensor["deviceId"]
     meta = STATE.get("lanMeta", {}).get(dev_id, {})
     disc = STATE.get("lanDiscovered", {}).get(dev_id, {})
+    vault_keys = VAULT.get("lanKeys") or {}
     return {
-        "localKey": sensor.get("localKey") or meta.get("localKey") or "",
+        "localKey": vault_keys.get(dev_id) or sensor.get("localKey") or meta.get("localKey") or "",
         "lanIp": sensor.get("lanIp") or meta.get("lanIp") or disc.get("ip") or "",
         "lanVersion": (
             sensor.get("lanVersion")
@@ -486,7 +550,7 @@ def poll_once():
             STATE["lastLanError"] = last_lan_err
         save_state()
 
-    if pushed_readings and CFG.get("cloudSyncUrl") and CFG.get("cloudPushKey"):
+    if pushed_readings and CFG.get("cloudSyncUrl") and get_ingest_key():
         threading.Thread(target=push_readings_to_cloud, args=(pushed_readings,), daemon=True).start()
 
     # 3) 塗鴉雲端備援：僅在「廠內直連失敗 (或強制 cloud)」且「07:00~19:00 作業時段內」才呼叫塗鴉 API
@@ -568,10 +632,10 @@ _LAST_BULK_PUSH_AT = 0.0
 
 
 def push_readings_to_cloud(readings, force_backfill=False):
-    """將廠內 Wi-Fi 讀取到的溫度推送給 Netlify /api/ingest，讓外網/手機也能同步看到且零塗鴉額度。"""
+    """將廠內 Wi-Fi 讀取到的溫度以 HMAC-SHA256 簽章推送給 Netlify /api/ingest（傳輸不帶明文金鑰）。"""
     global _LAST_BULK_PUSH_AT
     base = CFG.get("cloudSyncUrl") or ""
-    key = CFG.get("cloudPushKey") or ""
+    key = get_ingest_key()
     if not base or base == "0" or not key or CFG["mock"]:
         return False
     if not _PUSH_LOCK.acquire(blocking=False):
@@ -601,15 +665,18 @@ def push_readings_to_cloud(readings, force_backfill=False):
                         pts_by_sensor[sid] = rows
             if pts_by_sensor:
                 payload["points"] = pts_by_sensor
-        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        raw_body = json.dumps(payload, separators=(",", ":"))
+        ts_str = str(int(time.time() * 1000))
+        sig = sign_ingest_request(key, ts_str, raw_body)
         req = urllib.request.Request(
             f"{base}/api/ingest",
-            data=data,
+            data=raw_body.encode("utf-8"),
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "X-Ingest-Key": key,
-                "User-Agent": "SGV-Local-Bridge/1.0",
+                "X-Ingest-Ts": ts_str,
+                "X-Ingest-Sig": sig,
+                "User-Agent": "SGV-Local-Bridge/2.0",
             },
         )
         with urllib.request.urlopen(req, timeout=12) as resp:

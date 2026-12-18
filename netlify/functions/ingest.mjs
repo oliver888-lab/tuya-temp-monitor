@@ -1,27 +1,59 @@
-// POST /api/ingest  (驗證：header X-Ingest-Key 或 ?key=<ADMIN_KEY>)
-// 接收廠內本地伺服器 (local_server.py) 透過廠內 Wi-Fi 直連讀取的溫度，寫入 Netlify Blobs，
-// 讓外網／手機 5G 透過 Netlify 公開網址即時看到最新溫度與曲線，且完全不消耗塗鴉雲端 API 額度。
+// POST /api/ingest
+// 驗證方式：HMAC-SHA256 請求簽章 + ±5 分鐘時間戳防重放（傳輸過程不帶金鑰本體）
+//   X-Ingest-Ts : 毫秒時間戳
+//   X-Ingest-Sig: HMAC-SHA256(ingestKey, `${ts}.${rawBody}`) hex
+// 其中 ingestKey = process.env.INGEST_KEY || HMAC-SHA256(ADMIN_KEY, "sgv-ingest-v1")（單向派生，無法反推 ADMIN_KEY）
+import crypto from 'node:crypto';
 import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, MINUTE, json } from '../lib/cloud.mjs';
 
 export const config = { path: '/api/ingest' };
+
+const REPLAY_WINDOW_MS = 5 * 60_000;
+
+function deriveIngestKey(cfg) {
+  const dedicated = (typeof Netlify !== 'undefined' ? Netlify.env.get('INGEST_KEY') : process.env.INGEST_KEY) || '';
+  if (dedicated.trim()) return dedicated.trim();
+  if (!cfg.adminKey) return '';
+  return crypto.createHmac('sha256', cfg.adminKey).update('sgv-ingest-v1').digest('hex');
+}
+
+function safeEqualHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch (e) {
+    return false;
+  }
+}
 
 export default async (req) => {
   if (req.method !== 'POST') return json({ ok: false, error: 'Method Not Allowed' }, 405);
 
   const cfg = getConfig();
-  const url = new URL(req.url);
-  const providedKey = (req.headers.get('x-ingest-key') || url.searchParams.get('key') || '').trim();
-  if (!cfg.adminKey) return json({ ok: false, error: '尚未於 Netlify 設定 ADMIN_KEY' }, 403);
-  if (providedKey !== cfg.adminKey) return json({ ok: false, error: '金鑰驗證失敗' }, 403);
+  const ingestKey = deriveIngestKey(cfg);
+  if (!ingestKey) return json({ ok: false, error: '尚未於 Netlify 設定 ADMIN_KEY / INGEST_KEY' }, 403);
+
+  const rawBody = await req.text();
+  const tsHeader = (req.headers.get('x-ingest-ts') || '').trim();
+  const sigHeader = (req.headers.get('x-ingest-sig') || '').trim().toLowerCase();
+
+  const now = Date.now();
+  const tsNum = Number(tsHeader);
+  if (!Number.isFinite(tsNum) || Math.abs(now - tsNum) > REPLAY_WINDOW_MS) {
+    return json({ ok: false, error: '請求時間戳無效或已過期' }, 403);
+  }
+  const expectedSig = crypto.createHmac('sha256', ingestKey).update(`${tsHeader}.${rawBody}`).digest('hex');
+  if (!safeEqualHex(sigHeader, expectedSig)) {
+    return json({ ok: false, error: 'HMAC 簽章驗證失敗' }, 403);
+  }
 
   let body;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch (err) {
     return json({ ok: false, error: 'JSON 格式錯誤' }, 400);
   }
 
-  const now = Date.now();
   const s = store();
   const state = await readJson(s, 'state', {});
   state.sensors ||= {};
