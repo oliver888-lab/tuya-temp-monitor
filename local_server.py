@@ -419,65 +419,11 @@ def poll_once():
     if not active or CFG["mock"]:
         return
 
-    # 1) 第一軌：塗鴉雲端 (mode 為 auto 或 cloud 時執行)
-    cloud_map = {}
-    cloud_err = None
-    if mode in ("auto", "cloud") and CFG["tuya"]["accessId"] and CFG["tuya"]["accessSecret"]:
-        unique_ids = sorted({s["deviceId"] for s in active})
-        try:
-            res = tuya_authed(f"/v1.0/devices/status?device_ids={','.join(unique_ids)}") or []
-            if isinstance(res, list):
-                for d in res:
-                    if isinstance(d, dict) and d.get("id"):
-                        cloud_map[d["id"]] = d.get("status", [])
-            # 若批次端點未回傳部分裝置，退回單台端點 /v1.0/devices/{id}/status
-            for did in unique_ids:
-                if did not in cloud_map:
-                    st_list = tuya_authed(f"/v1.0/devices/{urllib.parse.quote(did)}/status")
-                    if isinstance(st_list, list):
-                        cloud_map[did] = st_list
-            with LOCK:
-                STATE["lastCloudOkAt"] = now
-                STATE["lastCloudError"] = None
-            # 趁雲端活著，若有任何裝置尚未備份 localKey，自動背景補抓一次
-            need_keys = any(not get_lan_info(s)["localKey"] for s in active)
-            if need_keys:
-                threading.Thread(target=sync_local_keys_from_cloud, args=(False,), daemon=True).start()
-        except Exception as err:
-            cloud_err = str(err)
-            with LOCK:
-                STATE["lastCloudError"] = cloud_err
-    elif mode == "lan":
-        cloud_err = "已手動啟用「模擬塗鴉失效」(強制廠內 Wi-Fi 直連)"
-
-    # 2) 逐一寫入雲端成功者；若雲端失敗或模式為 lan，自動切換第二軌 (廠內 Wi-Fi TCP 6668)
-    lan_needed = []
-    with LOCK:
-        day_obj = STATE["days"].setdefault(day_key, {})
+    # 1) 廠內 Wi-Fi 直連優先 (auto / lan)：完全免費、零塗鴉雲端額度消耗，不再跟 Netlify 搶額度
+    lan_results = {}
+    cloud_needed = []
+    if mode in ("auto", "lan"):
         for s in active:
-            st = STATE["sensors"].setdefault(s["id"], {})
-            if mode in ("auto", "cloud") and not cloud_err and s["deviceId"] in cloud_map:
-                try:
-                    val = pick_temperature(cloud_map[s["deviceId"]], s["tempCode"], s["divisor"])
-                    _record_point(s, st, day_obj, now, t, in_rec, val, "cloud")
-                    st["cloudError"] = None
-                    continue
-                except Exception as err:
-                    st["cloudError"] = str(err)
-            else:
-                st["cloudError"] = cloud_err or "塗鴉未回傳此裝置"
-
-            if mode in ("auto", "lan"):
-                lan_needed.append(s)
-            else:
-                st["lastError"] = st["cloudError"]
-                st["source"] = "error"
-        save_state()
-
-    # 3) 第二軌：廠內 Wi-Fi 直連備援 (在 LOCK 外執行網路 I/O，避免卡住網頁請求)
-    if lan_needed:
-        lan_results = []
-        for s in lan_needed:
             with LOCK:
                 info = get_lan_info(s)
             if not info["lanIp"] or not info["localKey"]:
@@ -486,44 +432,106 @@ def poll_once():
                     miss.append("尚未備份 localKey")
                 if not info["lanIp"]:
                     miss.append("尚未掃描到廠內 IP (請確認電腦與溫度計在同一 Wi-Fi)")
-                lan_results.append((s, None, " / ".join(miss), None))
+                lan_results[s["id"]] = (None, " / ".join(miss), None)
+                if mode == "auto":
+                    cloud_needed.append(s)
                 continue
             try:
                 dps, used_ver = tuya_lan.query_device_dps(
                     info["lanIp"], s["deviceId"], info["localKey"], version=info["lanVersion"], timeout=4.0
                 )
                 dp_id, _, val = tuya_lan.pick_lan_temperature(dps, dp_id=info["dpId"], divisor=s["divisor"])
-                lan_results.append((s, val, None, {"version": used_ver, "dpId": dp_id, "dps": dps}))
+                lan_results[s["id"]] = (val, None, {"version": used_ver, "dpId": dp_id, "dps": dps})
             except Exception as err:
-                lan_results.append((s, None, str(err), None))
+                lan_results[s["id"]] = (None, str(err), None)
+                if mode == "auto":
+                    cloud_needed.append(s)
+    else:
+        cloud_needed = list(active)
 
-        at = int(time.time() * 1000)
-        with LOCK:
-            day_obj = STATE["days"].setdefault(day_key, {})
-            any_lan_ok = False
-            last_lan_err = None
-            for s, val, lerr, extra in lan_results:
-                st = STATE["sensors"].setdefault(s["id"], {})
-                if val is not None:
-                    any_lan_ok = True
-                    _record_point(s, st, day_obj, at, t, in_rec, val, "lan")
-                    st["lanError"] = None
-                    if extra:
-                        meta = STATE["lanMeta"].setdefault(s["deviceId"], {})
-                        meta["lanVersion"] = extra["version"]
-                        if not meta.get("dpId"):
-                            meta["dpId"] = extra["dpId"]
-                else:
-                    last_lan_err = lerr
-                    st["lanError"] = lerr
-                    st["lastError"] = f"雲端：{st.get('cloudError') or '未啟用'} ｜ 廠內：{lerr}"
+    # 2) 寫入廠內 Wi-Fi 成功項目
+    at_lan = int(time.time() * 1000)
+    with LOCK:
+        day_obj = STATE["days"].setdefault(day_key, {})
+        any_lan_ok = False
+        last_lan_err = None
+        for s in active:
+            if s["id"] not in lan_results:
+                continue
+            val, lerr, extra = lan_results[s["id"]]
+            st = STATE["sensors"].setdefault(s["id"], {})
+            if val is not None:
+                any_lan_ok = True
+                _record_point(s, st, day_obj, at_lan, t, in_rec, val, "lan")
+                st["lanError"] = None
+                st["cloudError"] = None
+                if extra:
+                    meta = STATE["lanMeta"].setdefault(s["deviceId"], {})
+                    meta["lanVersion"] = extra["version"]
+                    if not meta.get("dpId"):
+                        meta["dpId"] = extra["dpId"]
+            else:
+                last_lan_err = lerr
+                st["lanError"] = lerr
+                if mode == "lan":
+                    st["lastError"] = f"廠內：{lerr}"
                     st["source"] = "error"
-            if any_lan_ok:
-                STATE["lastLanOkAt"] = at
-                STATE["lastLanError"] = None
-            elif last_lan_err:
-                STATE["lastLanError"] = last_lan_err
-            save_state()
+        if any_lan_ok:
+            STATE["lastLanOkAt"] = at_lan
+            STATE["lastLanError"] = None
+        elif last_lan_err:
+            STATE["lastLanError"] = last_lan_err
+        save_state()
+
+    # 3) 塗鴉雲端備援：僅在「廠內直連失敗 (或強制 cloud)」且「07:00~19:00 作業時段內」才呼叫塗鴉 API
+    if not cloud_needed or not in_rec:
+        return
+    if not (CFG["tuya"]["accessId"] and CFG["tuya"]["accessSecret"]):
+        return
+
+    cloud_map = {}
+    cloud_err = None
+    unique_ids = sorted({s["deviceId"] for s in cloud_needed})
+    try:
+        res = tuya_authed(f"/v1.0/devices/status?device_ids={','.join(unique_ids)}") or []
+        if isinstance(res, list):
+            for d in res:
+                if isinstance(d, dict) and d.get("id"):
+                    cloud_map[d["id"]] = d.get("status", [])
+        for did in unique_ids:
+            if did not in cloud_map:
+                st_list = tuya_authed(f"/v1.0/devices/{urllib.parse.quote(did)}/status")
+                if isinstance(st_list, list):
+                    cloud_map[did] = st_list
+        with LOCK:
+            STATE["lastCloudOkAt"] = int(time.time() * 1000)
+            STATE["lastCloudError"] = None
+        need_keys = any(not get_lan_info(s)["localKey"] for s in cloud_needed)
+        if need_keys:
+            threading.Thread(target=sync_local_keys_from_cloud, args=(False,), daemon=True).start()
+    except Exception as err:
+        cloud_err = str(err)
+        with LOCK:
+            STATE["lastCloudError"] = cloud_err
+
+    at_cloud = int(time.time() * 1000)
+    with LOCK:
+        day_obj = STATE["days"].setdefault(day_key, {})
+        for s in cloud_needed:
+            st = STATE["sensors"].setdefault(s["id"], {})
+            if not cloud_err and s["deviceId"] in cloud_map:
+                try:
+                    val = pick_temperature(cloud_map[s["deviceId"]], s["tempCode"], s["divisor"])
+                    _record_point(s, st, day_obj, at_cloud, t, in_rec, val, "cloud")
+                    st["cloudError"] = None
+                    continue
+                except Exception as err:
+                    st["cloudError"] = str(err)
+            else:
+                st["cloudError"] = cloud_err or "塗鴉未回傳此裝置"
+            st["lastError"] = f"廠內：{st.get('lanError') or '未啟用'} ｜ 雲端：{st['cloudError']}"
+            st["source"] = "error"
+        save_state()
 
 
 def has_today_gaps():
@@ -758,7 +766,7 @@ def build_readings(query):
                 else:
                     pts = all_rows
                     latest = st.get("latest") if s["deviceId"] else None
-                    stale = bool(s["deviceId"]) and (not st.get("lastOkAt") or now - st["lastOkAt"] > 180_000)
+                    stale = bool(s["deviceId"]) and is_record_time(now) and (not st.get("lastOkAt") or now - st["lastOkAt"] > 360_000)
                 if step_min > 1 and pts:
                     step_ms = step_min * MINUTE_MS
                     grouped = []

@@ -5,7 +5,7 @@ import { getConfig, store, dayKey, readJson, fromRow, compact, downsample, Minut
 export const config = { path: '/api/readings' };
 
 const DAY = 86_400_000;
-const STALE_MS = 180_000;
+const STALE_MS = 360_000; // 每 2 分鐘排程，容許最多 6 分鐘間隔不誤判斷線
 
 function resolveWindow(url, now, retainDays) {
   const dateStr = (url.searchParams.get('date') || '').trim();
@@ -110,7 +110,7 @@ export default async (req) => {
             .map((r) => fromRow(r, sensor));
           const st = state.sensors[sensor.id] || {};
           latest = st.latest || null;
-          stale = !!sensor.deviceId && (!st.lastOkAt || now - st.lastOkAt > STALE_MS);
+          stale = !!sensor.deviceId && isRecordTime(now) && (!st.lastOkAt || now - st.lastOkAt > STALE_MS);
           lastAlarmAt = st.lastAlarmAt || null;
         }
         const ds = stepMin > 1 ? downsample(pts, stepMin * MINUTE) : pts;

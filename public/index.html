@@ -373,7 +373,7 @@ const I18N = {
     dualInfo: (k, t, ip, err) => `已備份密鑰 ${k}/${t} 台 · 已知廠內 IP ${ip}/${t} 台${err}`,
     dualErrLan: (e) => (e ? ` · 廠內狀態：${e}` : ' · 已略過塗鴉雲端'),
     dualErrCloud: (e) => (e ? ` · 雲端異常：${e}` : ''),
-    dualStatusMode: (m) => `目前模式：${m === 'auto' ? '自動雙軌（雲端優先 → 失敗自動切換廠內 Wi-Fi）' : m === 'lan' ? '模擬塗鴉失效（強制廠內 Wi-Fi）' : '僅用塗鴉雲端'}`,
+    dualStatusMode: (m) => `目前模式：${m === 'auto' ? '自動雙軌（廠內 Wi-Fi 優先零額度 → 離開廠區自動切雲端）' : m === 'lan' ? '僅廠內 Wi-Fi（完全不呼叫塗鴉雲端）' : '僅用塗鴉雲端'}`,
     dualSrcLan: '📡 廠內 Wi-Fi',
     dualSrcCloud: '☁️ 塗鴉雲端',
     dualSrcOff: '未連線',
@@ -756,11 +756,12 @@ function isAlertClock(ts, tzOffsetMin) {
   return (m >= 450 && m <= 680) || (m >= 750 && m <= 1110);
 }
 
-// 把點轉成座標資料；資料中斷處插入 null 讓線斷開
+// 把點轉成座標資料；資料中斷處插入 null 讓線斷開（相容每 2 分鐘排程，超過 5 分鐘才斷線）
 function lineData(pts, stepMin) {
   const out = [];
+  const maxGap = Math.max(stepMin * 150000, 300000);
   pts.forEach((p, i) => {
-    if (i && p[T] - pts[i - 1][T] > stepMin * 150000) out.push({ x: p[T] - 1, y: null });
+    if (i && p[T] - pts[i - 1][T] > maxGap) out.push({ x: p[T] - 1, y: null });
     out.push({ x: p[T], y: p[V], p });
   });
   return out;

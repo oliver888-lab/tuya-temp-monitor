@@ -142,42 +142,52 @@ class TestDualTrackFailover(unittest.TestCase):
             dev_id = "a370b732376574a5aeltn4"
             ls.STATE["sensors"] = {}
             ls.STATE["days"] = {}
-            ls.STATE["lanMeta"] = {dev_id: {"localKey": "1234567890abcdef", "lanIp": "10.35.39.88", "lanVersion": "3.4"}}
+            ls.STATE["lanMeta"] = {
+                s["deviceId"]: {"localKey": "1234567890abcdef", "lanIp": "10.35.39.88", "lanVersion": "3.4"}
+                for s in ls.CFG["sensors"] if s.get("deviceId")
+            }
             ls.STATE["dualMode"] = "auto"
 
-            # 1) Cloud OK -> uses cloud (51.2C)
-            ls.tuya_authed = lambda path, method="GET", body=None: [{"id": dev_id, "status": [{"code": "va_temperature", "value": 512}]}]
+            # 1) LAN OK in auto mode -> uses LAN FIRST (48.6C) with ZERO cloud calls!
+            cloud_calls = []
+            def track_cloud(path, method="GET", body=None):
+                cloud_calls.append(path)
+                return [{"id": dev_id, "status": [{"code": "va_temperature", "value": 512}]}]
+            ls.tuya_authed = track_cloud
             ls.tuya_lan.query_device_dps = lambda *a, **kw: ({"1": 486}, "3.4")
+            ls.poll_once()
+            st = ls.STATE["sensors"]["line1-s3"]
+            self.assertEqual(st["source"], "lan")
+            self.assertEqual(st["latest"]["v"], 48.6)
+            self.assertEqual(len(cloud_calls), 0)
+
+            # 2) LAN fails during working hours (07:00~19:00) -> falls back to cloud (51.2C)
+            orig_is_rec = ls.is_record_time
+            ls.is_record_time = lambda ts: True
+            def fail_lan(*a, **kw):
+                raise RuntimeError("LAN unreachable")
+            ls.tuya_lan.query_device_dps = fail_lan
             ls.poll_once()
             st = ls.STATE["sensors"]["line1-s3"]
             self.assertEqual(st["source"], "cloud")
             self.assertEqual(st["latest"]["v"], 51.2)
+            self.assertGreater(len(cloud_calls), 0)
 
-            # 2) Cloud expires (28841002) -> automatically fails over to LAN (48.6C)
-            def fail_cloud(*a, **kw):
-                raise RuntimeError("Tuya API 28841002: subscription expired")
-            ls.tuya_authed = fail_cloud
+            # 3) LAN fails OUTSIDE working hours (19:00~07:00) -> ZERO cloud calls!
+            cloud_calls.clear()
+            ls.is_record_time = lambda ts: False
+            ls.poll_once()
+            self.assertEqual(len(cloud_calls), 0)
+
+            # 4) LAN recovers -> back to LAN (49.1C) with zero cloud calls
+            ls.is_record_time = orig_is_rec
+            ls.tuya_lan.query_device_dps = lambda *a, **kw: ({"1": 491}, "3.4")
             ls.poll_once()
             st = ls.STATE["sensors"]["line1-s3"]
             self.assertEqual(st["source"], "lan")
-            self.assertEqual(st["latest"]["v"], 48.6)
+            self.assertEqual(st["latest"]["v"], 49.1)
+            self.assertEqual(len(cloud_calls), 0)
             self.assertEqual(ls.build_dual_summary()["activeTrack"], "lan")
-
-            # 3) Forced LAN mode ("模擬塗鴉失效") -> even if cloud works, stays on LAN
-            ls.STATE["dualMode"] = "lan"
-            ls.tuya_authed = lambda path, method="GET", body=None: [{"id": dev_id, "status": [{"code": "va_temperature", "value": 520}]}]
-            ls.poll_once()
-            st = ls.STATE["sensors"]["line1-s3"]
-            self.assertEqual(st["source"], "lan")
-            self.assertEqual(st["latest"]["v"], 48.6)
-
-            # 4) Back to auto + Cloud OK -> recovers to cloud (52.0C)
-            ls.STATE["dualMode"] = "auto"
-            ls.poll_once()
-            st = ls.STATE["sensors"]["line1-s3"]
-            self.assertEqual(st["source"], "cloud")
-            self.assertEqual(st["latest"]["v"], 52.0)
-            self.assertEqual(ls.build_dual_summary()["activeTrack"], "cloud")
         finally:
             ls.save_state = orig_save
             ls.tuya_authed = orig_authed
