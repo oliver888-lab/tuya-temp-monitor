@@ -1,0 +1,138 @@
+// POST /api/ingest  (驗證：header X-Ingest-Key 或 ?key=<ADMIN_KEY>)
+// 接收廠內本地伺服器 (local_server.py) 透過廠內 Wi-Fi 直連讀取的溫度，寫入 Netlify Blobs，
+// 讓外網／手機 5G 透過 Netlify 公開網址即時看到最新溫度與曲線，且完全不消耗塗鴉雲端 API 額度。
+import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, MINUTE, json } from '../lib/cloud.mjs';
+
+export const config = { path: '/api/ingest' };
+
+export default async (req) => {
+  if (req.method !== 'POST') return json({ ok: false, error: 'Method Not Allowed' }, 405);
+
+  const cfg = getConfig();
+  const url = new URL(req.url);
+  const providedKey = (req.headers.get('x-ingest-key') || url.searchParams.get('key') || '').trim();
+  if (!cfg.adminKey) return json({ ok: false, error: '尚未於 Netlify 設定 ADMIN_KEY' }, 403);
+  if (providedKey !== cfg.adminKey) return json({ ok: false, error: '金鑰驗證失敗' }, 403);
+
+  let body;
+  try {
+    body = await req.json();
+  } catch (err) {
+    return json({ ok: false, error: 'JSON 格式錯誤' }, 400);
+  }
+
+  const now = Date.now();
+  const s = store();
+  const state = await readJson(s, 'state', {});
+  state.sensors ||= {};
+
+  const lines = cfg.lines.map((l) => applyLinePreset(l, state.linePresets));
+  const sensorMap = new Map(lines.flatMap((l) => l.sensors).map((x) => [x.id, x]));
+
+  const readings = Array.isArray(body.readings) ? body.readings : [];
+  const bulkPoints = body.points && typeof body.points === 'object' ? body.points : {};
+
+  // 收集需要更新的所有 UTC 日期鍵
+  const dayKeys = new Set();
+  for (const r of readings) {
+    const ts = Number(r.t);
+    if (Number.isFinite(ts) && isRecordTime(ts)) dayKeys.add(dayKey(ts));
+  }
+  for (const pts of Object.values(bulkPoints)) {
+    if (!Array.isArray(pts)) continue;
+    for (const p of pts) {
+      const ts = Number(p?.[0]);
+      if (Number.isFinite(ts) && isRecordTime(ts)) dayKeys.add(dayKey(ts));
+    }
+  }
+
+  const keyList = [...dayKeys];
+  const dayBlobs = {};
+  if (keyList.length) {
+    const loaded = await Promise.all(keyList.map((k) => readJson(s, k, {})));
+    keyList.forEach((k, i) => { dayBlobs[k] = loaded[i] || {}; });
+  }
+
+  let acceptedPoints = 0;
+  const updatedSensors = new Set();
+
+  // 1) 合併批次補傳點位 (例如今日開機後的歷史點位)
+  for (const [sid, pts] of Object.entries(bulkPoints)) {
+    const sensor = sensorMap.get(sid);
+    if (!sensor || !Array.isArray(pts) || !pts.length) continue;
+    const byDay = new Map();
+    for (const p of pts) {
+      const ts = Math.floor(Number(p?.[0]) / MINUTE) * MINUTE;
+      const v = Number(p?.[1]);
+      if (!Number.isFinite(ts) || !Number.isFinite(v) || !isRecordTime(ts)) continue;
+      const dk = dayKey(ts);
+      if (!byDay.has(dk)) byDay.set(dk, []);
+      const lo = Number.isFinite(Number(p?.[2])) ? Number(p[2]) : v;
+      const hi = Number.isFinite(Number(p?.[3])) ? Number(p[3]) : v;
+      const rawA = Number.isFinite(Number(p?.[4])) ? Number(p[4]) : 0;
+      const code = evalAnomalyCode(ts, v, rawA, sensor);
+      byDay.get(dk).push([ts, v, lo, hi, code, v]);
+    }
+    for (const [dk, incoming] of byDay.entries()) {
+      const dayObj = (dayBlobs[dk] ||= {});
+      const existing = dayObj[sid] || [];
+      const merged = new Map(existing.map((row) => [row[0], row]));
+      for (const row of incoming) {
+        merged.set(row[0], row);
+        acceptedPoints++;
+      }
+      dayObj[sid] = [...merged.values()].sort((a, b) => a[0] - b[0]);
+    }
+    updatedSensors.add(sid);
+  }
+
+  // 2) 寫入即時讀值
+  for (const r of readings) {
+    const sid = String(r.sensorId || '');
+    const sensor = sensorMap.get(sid);
+    const v = Number(r.v);
+    if (!sensor || !Number.isFinite(v)) continue;
+    const at = Number.isFinite(Number(r.at)) ? Number(r.at) : now;
+    const t = Math.floor((Number.isFinite(Number(r.t)) ? Number(r.t) : at) / MINUTE) * MINUTE;
+    const st = (state.sensors[sid] ||= {});
+
+    if (isRecordTime(t)) {
+      const dk = dayKey(t);
+      const dayObj = (dayBlobs[dk] ||= {});
+      if (!st.prev || st.prev.t !== t) st.base = st.prev || null;
+      const p = finalize({ t, min: v, max: v, last: v, sum: v, n: 1 }, st.base, sensor.threshold);
+      const code = evalAnomalyCode(t, p.v, p.anomaly, sensor);
+      const rows = (dayObj[sid] ||= []);
+      const idx = rows.findIndex((row) => row[0] === t);
+      const row = toRow(p, code);
+      if (idx >= 0) rows[idx] = row;
+      else {
+        rows.push(row);
+        if (rows.length > 1 && rows[rows.length - 2][0] > t) rows.sort((a, b) => a[0] - b[0]);
+      }
+      st.prev = { t, v };
+      acceptedPoints++;
+    }
+
+    st.latest = { t: at, v };
+    st.lastOkAt = at;
+    st.lastPushAt = now;
+    st.lastError = null;
+    updatedSensors.add(sid);
+  }
+
+  state.lastIngestAt = now;
+
+  const saves = [s.setJSON('state', state)];
+  for (const [dk, obj] of Object.entries(dayBlobs)) {
+    saves.push(s.setJSON(dk, obj));
+  }
+  await Promise.all(saves);
+
+  return json({
+    ok: true,
+    acceptedPoints,
+    updatedSensors: [...updatedSensors],
+    serverTime: now,
+  });
+};

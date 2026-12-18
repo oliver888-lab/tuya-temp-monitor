@@ -20,16 +20,25 @@ export default async () => {
   const state = await readJson(s, 'state', {});
   state.sensors ||= {};
 
+  const lines = cfg.lines.map((l) => applyLinePreset(l, state.linePresets));
+  const active = lines.flatMap((l) => l.sensors).filter((x) => x.deviceId);
+
+  // 若廠內本地伺服器 (local_server.py) 最近 4 分鐘內已透過 /api/ingest 推送該感測點，直接略過塗鴉雲端呼叫（0 額度消耗）
+  const PUSH_FRESH_MS = 240_000;
+  const needCloud = active.filter((x) => {
+    const st = state.sensors[x.id];
+    return !(st && st.lastPushAt && now - st.lastPushAt < PUSH_FRESH_MS);
+  });
+  if (!needCloud.length) return;
+
   const tuya = new TuyaClient(cfg.tuya);
   tuya.token = state.token || null; // 沿用上次的 token，省下每分鐘一次的 token 呼叫
   tuya.tokenExpiresAt = state.tokenExpiresAt || 0;
 
-  const lines = cfg.lines.map((l) => applyLinePreset(l, state.linePresets));
-  const active = lines.flatMap((l) => l.sensors).filter((x) => x.deviceId);
   let statuses = null;
   let batchError = null;
   try {
-    statuses = await tuya.getStatusMany([...new Set(active.map((x) => x.deviceId))]);
+    statuses = await tuya.getStatusMany([...new Set(needCloud.map((x) => x.deviceId))]);
   } catch (err) {
     batchError = err.message;
   }
@@ -38,7 +47,7 @@ export default async () => {
   const day = inRecordWindow ? await readJson(s, key, {}) : null;
   const at = Date.now();
   const toAlarm = [];
-  for (const sensor of active) {
+  for (const sensor of needCloud) {
     const st = (state.sensors[sensor.id] ||= {});
     try {
       if (batchError) throw new Error(batchError);

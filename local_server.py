@@ -84,6 +84,7 @@ def get_config():
         "divisor": float(env_num("TEMP_DIVISOR", 10.0)) or 10.0,
         "dualMode": (os.environ.get("DUAL_MODE") or "auto").strip().lower(),
         "cloudSyncUrl": (os.environ.get("CLOUD_SYNC_URL") or "https://sgv-temp-morniter.netlify.app").rstrip("/"),
+        "cloudPushKey": (os.environ.get("CLOUD_PUSH_KEY") or os.environ.get("ADMIN_KEY") or "").strip(),
         "tuya": {
             "accessId": os.environ.get("TUYA_ACCESS_ID", "").strip(),
             "accessSecret": os.environ.get("TUYA_ACCESS_SECRET", "").strip(),
@@ -449,8 +450,9 @@ def poll_once():
     else:
         cloud_needed = list(active)
 
-    # 2) 寫入廠內 Wi-Fi 成功項目
+    # 2) 寫入廠內 Wi-Fi 成功項目，並背景推送給 Netlify 公開網頁（讓外網/手機也能看且零塗鴉額度）
     at_lan = int(time.time() * 1000)
+    pushed_readings = []
     with LOCK:
         day_obj = STATE["days"].setdefault(day_key, {})
         any_lan_ok = False
@@ -463,6 +465,7 @@ def poll_once():
             if val is not None:
                 any_lan_ok = True
                 _record_point(s, st, day_obj, at_lan, t, in_rec, val, "lan")
+                pushed_readings.append({"sensorId": s["id"], "t": t, "v": val, "at": at_lan})
                 st["lanError"] = None
                 st["cloudError"] = None
                 if extra:
@@ -482,6 +485,9 @@ def poll_once():
         elif last_lan_err:
             STATE["lastLanError"] = last_lan_err
         save_state()
+
+    if pushed_readings and CFG.get("cloudSyncUrl") and CFG.get("cloudPushKey"):
+        threading.Thread(target=push_readings_to_cloud, args=(pushed_readings,), daemon=True).start()
 
     # 3) 塗鴉雲端備援：僅在「廠內直連失敗 (或強制 cloud)」且「07:00~19:00 作業時段內」才呼叫塗鴉 API
     if not cloud_needed or not in_rec:
@@ -557,6 +563,77 @@ def has_today_gaps():
 
 
 _SYNC_LOCK = threading.Lock()
+_PUSH_LOCK = threading.Lock()
+_LAST_BULK_PUSH_AT = 0.0
+
+
+def push_readings_to_cloud(readings, force_backfill=False):
+    """將廠內 Wi-Fi 讀取到的溫度推送給 Netlify /api/ingest，讓外網/手機也能同步看到且零塗鴉額度。"""
+    global _LAST_BULK_PUSH_AT
+    base = CFG.get("cloudSyncUrl") or ""
+    key = CFG.get("cloudPushKey") or ""
+    if not base or base == "0" or not key or CFG["mock"]:
+        return False
+    if not _PUSH_LOCK.acquire(blocking=False):
+        return False
+    try:
+        now_s = time.time()
+        now_ms = int(now_s * 1000)
+        payload = {"readings": readings}
+        # 啟動第一次推送或每隔 20 分鐘，順便把今日完整點位一起補推給 Netlify，確保曲線零缺口
+        if force_backfill or (now_s - _LAST_BULK_PUSH_AT >= 1200.0):
+            today0 = local_day_start(now_ms)
+            since = today0 + 7 * 3600_000
+            until = today0 + 19 * 3600_000
+            pts_by_sensor = {}
+            with LOCK:
+                for s in CFG["sensors"]:
+                    if not s["deviceId"]:
+                        continue
+                    sid = s["id"]
+                    rows = []
+                    for day_rows in STATE.get("days", {}).values():
+                        for r in day_rows.get(sid, []):
+                            if since <= r[0] <= until:
+                                rows.append(r[:5])
+                    if rows:
+                        rows.sort(key=lambda x: x[0])
+                        pts_by_sensor[sid] = rows
+            if pts_by_sensor:
+                payload["points"] = pts_by_sensor
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base}/api/ingest",
+            data=data,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "X-Ingest-Key": key,
+                "User-Agent": "SGV-Local-Bridge/1.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+        if res.get("ok"):
+            if "points" in payload:
+                _LAST_BULK_PUSH_AT = now_s
+            with LOCK:
+                STATE["lastCloudPushAt"] = int(time.time() * 1000)
+                STATE["lastCloudPushError"] = None
+                save_state()
+            return True
+        err_msg = res.get("error") or "未知錯誤"
+        with LOCK:
+            STATE["lastCloudPushError"] = err_msg
+            save_state()
+        return False
+    except Exception as err:
+        with LOCK:
+            STATE["lastCloudPushError"] = str(err)
+            save_state()
+        return False
+    finally:
+        _PUSH_LOCK.release()
 
 
 def sync_gaps_from_cloud(days_back=2):
@@ -732,6 +809,8 @@ def build_dual_summary():
             "lastCloudError": STATE.get("lastCloudError"),
             "lastLanOkAt": STATE.get("lastLanOkAt"),
             "lastLanError": STATE.get("lastLanError"),
+            "lastCloudPushAt": STATE.get("lastCloudPushAt"),
+            "lastCloudPushError": STATE.get("lastCloudPushError"),
             "sensors": sensors_info,
             "discovered": list(STATE.get("lanDiscovered", {}).values()),
         }

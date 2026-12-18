@@ -371,6 +371,8 @@ const I18N = {
       fallback: '⚠ 雙軌待命（尚無即時讀值）',
     },
     dualInfo: (k, t, ip, err) => `已備份密鑰 ${k}/${t} 台 · 已知廠內 IP ${ip}/${t} 台${err}`,
+    dualPushOk: (t) => ` · ↗ 已同步公開網頁 ${t}`,
+    dualPushErr: ' · ↗ 公開網頁同步待重試',
     dualErrLan: (e) => (e ? ` · 廠內狀態：${e}` : ' · 已略過塗鴉雲端'),
     dualErrCloud: (e) => (e ? ` · 雲端異常：${e}` : ''),
     dualStatusMode: (m) => `目前模式：${m === 'auto' ? '自動雙軌（廠內 Wi-Fi 優先零額度 → 離開廠區自動切雲端）' : m === 'lan' ? '僅廠內 Wi-Fi（完全不呼叫塗鴉雲端）' : '僅用塗鴉雲端'}`,
@@ -496,6 +498,8 @@ const I18N = {
       fallback: '⚠ Chờ 2 kênh (Chưa có giá trị mới)',
     },
     dualInfo: (k, t, ip, err) => `Đã lưu khóa ${k}/${t} thiết bị · Đã biết IP ${ip}/${t} thiết bị${err}`,
+    dualPushOk: (t) => ` · ↗ Đã đồng bộ web công khai ${t}`,
+    dualPushErr: ' · ↗ Đang chờ đồng bộ web công khai',
     dualErrLan: (e) => (e ? ` · Nội bộ: ${e}` : ' · Đã bỏ qua Tuya Cloud'),
     dualErrCloud: (e) => (e ? ` · Lỗi Cloud: ${e}` : ''),
     dualStatusMode: (m) => `Chế độ hiện tại: ${m === 'auto' ? 'Tự động 2 kênh (Ưu tiên Cloud → Lỗi tự chuyển Wi-Fi nội bộ)' : m === 'lan' ? 'Giả lập mất Tuya (Ép dùng Wi-Fi nội bộ)' : 'Chỉ dùng Tuya Cloud'}`,
@@ -1425,7 +1429,10 @@ function renderDualBar(dt) {
   const errNote = dt.mode === 'lan'
     ? tr('dualErrLan', dt.lastLanError)
     : tr('dualErrCloud', dt.lastCloudError);
-  info.textContent = tr('dualInfo', keyed, total, ipCnt, errNote);
+  const pushNote = dt.lastCloudPushAt && Date.now() - dt.lastCloudPushAt < 300000
+    ? tr('dualPushOk', hm(dt.lastCloudPushAt))
+    : (dt.lastCloudPushError ? tr('dualPushErr') : '');
+  info.textContent = tr('dualInfo', keyed, total, ipCnt, errNote) + pushNote;
   bar.querySelectorAll('button[data-dual-mode]').forEach((b) => b.classList.toggle('on', b.dataset.dualMode === dt.mode));
   if ($('dualDlg').open) renderDualModal(dt);
 }
