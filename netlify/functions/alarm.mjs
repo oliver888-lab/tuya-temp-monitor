@@ -33,10 +33,12 @@ export default async (req) => {
   const now = Date.now();
   if (action === 'mute') {
     log = await muteDeviceAlarm(tuya, sensor.deviceId, sensor.divisor);
-    st.lastAlarmAt = now; // 進入 30 分鐘靜音冷卻期
+    st.muted = true;      // 永久靜音，直到手動解除或再次開啟
+    st.lastAlarmAt = now;
   } else {
     log = await pulseDeviceAlarm(tuya, sensor.deviceId, curTemp, sensor.divisor, cfg.alarmPulseMs);
-    st.lastAlarmAt = now; // 響完後同樣進入 30 分鐘冷卻期
+    st.muted = false;
+    st.lastAlarmAt = now; // 響完後進入冷卻期
   }
   st.lastAlarmLog = log;
   state.token = tuya.token;

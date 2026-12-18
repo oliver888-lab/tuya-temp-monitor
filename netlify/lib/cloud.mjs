@@ -61,6 +61,7 @@ export function getConfig() {
     threshold: num('ANOMALY_THRESHOLD_C', 1.0),
     minTemp: num('TEMP_MIN_C', 45),
     maxTemp: num('TEMP_MAX_C', 55),
+    alarmEnabled: env('ALARM_ENABLED') === '1',      // 預設關閉自動警報；需開啟時於環境變數設 ALARM_ENABLED=1
     alarmCooldownMin: num('ALARM_COOLDOWN_MIN', 30), // 異常響完一次後，間隔幾分鐘才再響一次 (預設 30 分鐘)
     alarmPulseMs: num('ALARM_PULSE_MS', 3500),       // 每次觸發警報維持幾毫秒後自動消音 (預設 3.5 秒 ≈ 響 3 聲)
     tzOffsetMin: TZ_OFFSET_MIN,

@@ -55,11 +55,9 @@ export default async () => {
         else rows.push(toRow(p, code));
         st.prev = { t, v: value };
 
-        // 警報觸發與「嚴格 30 分鐘冷卻」判斷：
-        // 1) 僅在警示時段內真正超出上下限 (code === 3 過低 / code === 4 過高) 才推播塗鴉通知，
-        //    避免 45~55°C 正常範圍內升溫 ≥1°C 時誤發「too high」通知。
-        // 2) 不因溫度短暫回到 45.0°C 而重置冷卻計時，徹底避免在 45°C 邊界來回跳動時每 5~6 分鐘重複通知。
-        if (code === 3 || code === 4) {
+        // 自動警報預設已停用 (cfg.alarmEnabled 需設為 ALARM_ENABLED=1 才會自動觸發)；
+        // 且若該感測點已被手動靜音 (st.muted)，不再自動觸發警報。
+        if (cfg.alarmEnabled && !st.muted && (code === 3 || code === 4)) {
           if (!st.lastAlarmAt || at - st.lastAlarmAt >= cooldownMs) {
             st.lastAlarmAt = at;
             st.lastAlarmCode = code;
