@@ -1,8 +1,9 @@
-// 排程函式：每 2 分鐘向塗鴉批次讀取所有感測點（嚴格僅在 07:00 ~ 19:00 呼叫塗鴉 API，非作業時段零呼叫）。
+// 排程函式：每分鐘檢查一次（嚴格僅在 07:00 ~ 19:00 執行，非作業時段零呼叫；
+// 且只要廠內本地伺服器有透過 /api/ingest 推送每分鐘數據，直接略過塗鴉雲端查詢，0 額度消耗）。
 // 警示時段內判斷上下限 (預設 45~55°C 或該線鞋型設定) 與驟變；自動警報預設停用。
 import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, TuyaClient, pickTemperature, pulseDeviceAlarm, MINUTE } from '../lib/cloud.mjs';
 
-export const config = { schedule: '*/2 * * * *' };
+export const config = { schedule: '* * * * *' };
 
 const DAY = 86_400_000;
 

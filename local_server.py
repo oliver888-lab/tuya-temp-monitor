@@ -1045,5 +1045,5 @@ if __name__ == "__main__":
     threading.Thread(target=lan_discovery_loop, daemon=True).start()
     threading.Thread(target=poll_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
-    print(f"雙軌溫度監控已啟動：http://localhost:{CFG['port']}  (模式：{STATE['dualMode']}，雲端優先 → 失敗自動切換廠內 Wi-Fi，含自動補洞同步)", flush=True)
+    print(f"雙軌溫度監控已啟動：http://localhost:{CFG['port']}  (模式：{STATE['dualMode']}，廠內 Wi-Fi 每分鐘直連優先 → 自動同步公開網頁，零塗鴉額度)", flush=True)
     srv.serve_forever()

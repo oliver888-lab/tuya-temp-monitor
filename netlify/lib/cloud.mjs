@@ -57,7 +57,7 @@ function normalizeLines(raw, defaults) {
 export function getConfig() {
   const cfg = {
     title: env('SITE_TITLE') || '成型產線溫度監控',
-    pollSec: 120, // 每 2 分鐘取樣一次，且僅於 07:00~19:00 呼叫塗鴉 API（省下 75% 額度）
+    pollSec: 60, // 每分鐘一點（廠內推送優先零額度，雲端備援僅於 07:00~19:00 執行）
     threshold: num('ANOMALY_THRESHOLD_C', 1.0),
     minTemp: num('TEMP_MIN_C', 45),
     maxTemp: num('TEMP_MAX_C', 55),
