@@ -8,7 +8,7 @@ import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, a
 
 export const config = { path: '/api/ingest' };
 
-const REPLAY_WINDOW_MS = 5 * 60_000;
+const REPLAY_WINDOW_MS = 15 * 60_000; // 容許工廠內網電腦系統時鐘 ±15 分鐘誤差
 
 function deriveIngestKey(cfg) {
   const dedicated = (typeof Netlify !== 'undefined' ? Netlify.env.get('INGEST_KEY') : process.env.INGEST_KEY) || '';
@@ -118,14 +118,15 @@ export default async (req) => {
     updatedSensors.add(sid);
   }
 
-  // 2) 寫入即時讀值
+  // 2) 寫入即時讀值（若發送端電腦時鐘偏慢/偏快，自動校正對齊 Netlify 伺服器標準時間）
   for (const r of readings) {
     const sid = String(r.sensorId || '');
     const sensor = sensorMap.get(sid);
     const v = Number(r.v);
     if (!sensor || !Number.isFinite(v)) continue;
-    const at = Number.isFinite(Number(r.at)) ? Number(r.at) : now;
-    const t = Math.floor((Number.isFinite(Number(r.t)) ? Number(r.t) : at) / MINUTE) * MINUTE;
+    const rawAt = Number.isFinite(Number(r.at)) ? Number(r.at) : now;
+    const at = Math.abs(now - rawAt) <= REPLAY_WINDOW_MS ? now : rawAt;
+    const t = Math.floor(at / MINUTE) * MINUTE;
     const st = (state.sensors[sid] ||= {});
 
     if (isRecordTime(t)) {
