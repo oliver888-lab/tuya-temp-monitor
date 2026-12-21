@@ -207,6 +207,8 @@
     <select id="shoeSelect"><option value="">— 手動輸入或選擇已存鞋型 —</option></select>
     <label id="lblShoeName">目前生產鞋型</label>
     <input type="text" id="shoeNameInput" placeholder="例如：cloud tilt（留空代表預設標準）">
+    <label id="lblShoeVoice">語音念法（選填）</label>
+    <input type="text" id="shoeVoiceInput" placeholder="例如：克勞德 踢爾特（留空直接唸鞋型）">
     <label id="lblSoleMin">大底溫度下限 PFC (°C)</label>
     <input type="number" step="0.5" id="shoeSoleMinInput" placeholder="依 PFC 標準，例如 50">
     <label id="lblSoleMax">大底溫度上限 PFC (°C)</label>
@@ -347,6 +349,8 @@ const I18N = {
     shoeSelectOpt: '— 手動輸入或選擇已存鞋型 —',
     lblShoeName: '目前生產鞋型',
     shoeNamePh: '例如：cloud tilt（留空代表預設標準）',
+    lblShoeVoice: '語音念法（選填）',
+    shoeVoicePh: '例如：克勞德 踢爾特（留空直接唸鞋型）',
     lblSoleMin: '大底溫度下限 PFC (°C)',
     lblSoleMax: '大底溫度上限 PFC (°C)',
     soleMinPh: '依 PFC 標準，例如 50',
@@ -480,6 +484,8 @@ const I18N = {
     shoeSelectOpt: '— Nhập tay hoặc chọn mã giày đã lưu —',
     lblShoeName: 'Mã giày đang chạy',
     shoeNamePh: 'Ví dụ: cloud tilt (để trống = tiêu chuẩn mặc định)',
+    lblShoeVoice: 'Cách đọc loa (tùy chọn)',
+    shoeVoicePh: 'Ví dụ: 克劳德 踢尔特 (để trống = đọc theo tên)',
     lblSoleMin: 'Nhiệt độ đế PFC dưới (°C)',
     lblSoleMax: 'Nhiệt độ đế PFC trên (°C)',
     soleMinPh: 'Theo chuẩn PFC, ví dụ 50',
@@ -735,6 +741,8 @@ function applyStaticLang() {
   $('lblShoePreset').textContent = tr('lblShoePreset');
   $('lblShoeName').textContent = tr('lblShoeName');
   $('shoeNameInput').placeholder = tr('shoeNamePh');
+  $('lblShoeVoice').textContent = tr('lblShoeVoice');
+  $('shoeVoiceInput').placeholder = tr('shoeVoicePh');
   $('lblSoleMin').textContent = tr('lblSoleMin');
   $('lblSoleMax').textContent = tr('lblSoleMax');
   $('shoeSoleMinInput').placeholder = tr('soleMinPh');
@@ -1376,6 +1384,7 @@ function openShoeDlg(lineId) {
   if (!line) return;
   $('shoeDlgTitle').textContent = tr('shoeDlgTitle', trName(line.name));
   $('shoeNameInput').value = line.shoeName || '';
+  $('shoeVoiceInput').value = line.voiceName || '';
   $('shoeSoleMinInput').value = line.soleMinTemp != null ? line.soleMinTemp : '';
   $('shoeSoleMaxInput').value = line.soleMaxTemp != null ? line.soleMaxTemp : '';
   $('shoeMinInput').value = line.minTemp ?? latestData?.minTemp ?? 45;
@@ -1399,6 +1408,7 @@ $('shoeSelect').addEventListener('change', (e) => {
   const item = (latestData?.shoeCatalog || [])[Number(idx)];
   if (!item) return;
   $('shoeNameInput').value = item.name;
+  $('shoeVoiceInput').value = item.voiceName || '';
   $('shoeSoleMinInput').value = item.soleMinTemp != null ? item.soleMinTemp : '';
   $('shoeSoleMaxInput').value = item.soleMaxTemp != null ? item.soleMaxTemp : '';
   $('shoeMinInput').value = item.minTemp;
@@ -1412,7 +1422,7 @@ $('useLastCardBtn').addEventListener('click', () => {
 $('shoeDlgClose').addEventListener('click', () => $('shoeDlg').close());
 $('shoeDlg').addEventListener('click', (e) => { if (e.target === $('shoeDlg')) $('shoeDlg').close(); });
 
-async function saveLineShoe(shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid) {
+async function saveLineShoe(shoeName, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid) {
   if (!editingLineId) return;
   const btn = $('shoeSaveBtn');
   btn.disabled = true;
@@ -1420,7 +1430,7 @@ async function saveLineShoe(shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp
     await fetch('/api/preset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'setLine', line: editingLineId, shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid }),
+      body: JSON.stringify({ action: 'setLine', line: editingLineId, shoeName, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid }),
     });
     $('shoeDlg').close();
     await refresh();
@@ -1433,6 +1443,7 @@ $('shoeSaveBtn').addEventListener('click', () => {
   const sMaxRaw = $('shoeSoleMaxInput').value.trim();
   saveLineShoe(
     $('shoeNameInput').value.trim(),
+    $('shoeVoiceInput').value.trim(),
     Number($('shoeMinInput').value) || 45,
     Number($('shoeMaxInput').value) || 55,
     sMinRaw === '' ? '' : Number(sMinRaw),
@@ -1441,7 +1452,7 @@ $('shoeSaveBtn').addEventListener('click', () => {
   );
 });
 $('shoeResetBtn').addEventListener('click', () => {
-  saveLineShoe('', 45, 55, '', '', '');
+  saveLineShoe('', '', 45, 55, '', '', '');
 });
 
 // ---- 雙軌連線控制列與設定視窗 (僅本地雙軌伺服器使用) ----

@@ -94,6 +94,7 @@ export default async (req) => {
       id: line.id,
       name: line.name,
       shoeName: line.shoeName || '',
+      voiceName: line.voiceName || '',
       cardUid: line.cardUid || '',
       minTemp: line.minTemp ?? line.sensors[0]?.minTemp ?? cfg.minTemp,
       maxTemp: line.maxTemp ?? line.sensors[0]?.maxTemp ?? cfg.maxTemp,

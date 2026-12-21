@@ -272,12 +272,13 @@ def apply_line_preset(line):
     default_min = line["sensors"][0]["minTemp"] if line.get("sensors") else CFG["minTemp"]
     default_max = line["sensors"][0]["maxTemp"] if line.get("sensors") else CFG["maxTemp"]
     if not p:
-        return {**line, "shoeName": "", "cardUid": "", "minTemp": default_min, "maxTemp": default_max, "soleMinTemp": None, "soleMaxTemp": None}
+        return {**line, "shoeName": "", "voiceName": "", "cardUid": "", "minTemp": default_min, "maxTemp": default_max, "soleMinTemp": None, "soleMaxTemp": None}
     min_t = float(p.get("minTemp") if p.get("minTemp") is not None else default_min)
     max_t = float(p.get("maxTemp") if p.get("maxTemp") is not None else default_max)
     return {
         **line,
         "shoeName": p.get("shoeName", ""),
+        "voiceName": p.get("voiceName", ""),
         "cardUid": p.get("cardUid", ""),
         "minTemp": min_t,
         "maxTemp": max_t,
@@ -949,6 +950,7 @@ def build_readings(query):
                 "id": line["id"],
                 "name": line["name"],
                 "shoeName": line.get("shoeName", ""),
+                "voiceName": line.get("voiceName", ""),
                 "cardUid": line.get("cardUid", ""),
                 "minTemp": line.get("minTemp", CFG["minTemp"]),
                 "maxTemp": line.get("maxTemp", CFG["maxTemp"]),
@@ -1088,6 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
             if act == "setLine":
                 lid = (query.get("line", ["line2"])[0] or "line2").strip()
                 sname = (query.get("shoeName", [""])[0] or "").strip()
+                vname = (query.get("voiceName", [""])[0] or "").strip()
                 min_t = float(query.get("minTemp", [CFG["minTemp"]])[0] or CFG["minTemp"])
                 max_t = float(query.get("maxTemp", [CFG["maxTemp"]])[0] or CFG["maxTemp"])
                 raw_smin = (query.get("soleMinTemp", [""])[0] or "").strip()
@@ -1097,6 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
                 cuid = (query.get("cardUid", [""])[0] or "").strip().upper()
                 STATE["linePresets"][lid] = {
                     "shoeName": sname,
+                    "voiceName": vname,
                     "minTemp": min_t,
                     "maxTemp": max_t,
                     "soleMinTemp": smin_t,
@@ -1107,7 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
                 if sname:
                     cat = STATE.setdefault("shoeCatalog", [])
                     idx = next((i for i, x in enumerate(cat) if x.get("name") == sname), -1)
-                    item = {"id": f"shoe_{now}", "name": sname, "minTemp": min_t, "maxTemp": max_t, "soleMinTemp": smin_t, "soleMaxTemp": smax_t, "cardUid": cuid}
+                    item = {"id": f"shoe_{now}", "name": sname, "voiceName": vname, "minTemp": min_t, "maxTemp": max_t, "soleMinTemp": smin_t, "soleMaxTemp": smax_t, "cardUid": cuid}
                     if idx >= 0:
                         cat[idx] = item
                     else:

@@ -42,16 +42,20 @@ export default async (req) => {
   const rawCard = (params.card || params.uid || params.cardno || params.cardUid || '').trim().toUpperCase();
 
   const optNum = (v) => (v !== undefined && v !== null && String(v).trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  // 常見繁體→簡體轉換，確保榮士硬體 GB2312/GBK TTS 晶片發音清晰不漏字
+  const T2S = { '勞': '劳', '爾': '尔', '雲': '云', '氣': '气', '墊': '垫', '線': '线', '層': '层', '區': '区', '溫': '温', '體': '体', '標準': '标准', '號': '号', '設': '设', '網': '网', '頁': '页', '綁': '绑', '點': '点', '飛': '飞', '馬': '马', '龍': '龙', '風': '风', '電': '电', '藍': '蓝', '紅': '红', '綠': '绿', '黃': '黄', '銀': '银', '鐵': '铁', '鋼': '钢', '極': '极', '輕': '轻', '運': '运', '動': '动', '跑': '跑', '衛': '卫', '國': '国', '際': '际', '雙': '双', '單': '单', '號': '号', '達': '达', '亞': '亚', '歐': '欧', '華': '华', '麗': '丽', '寶': '宝', '貝': '贝', '邁': '迈', '凱': '凯', '萊': '莱', '傑': '杰', '羅': '罗', '蘭': '兰', '維': '维', '諾': '诺', '瑪': '玛', '薩': '萨', '蘇': '苏', '盧': '卢', '倫': '伦', '頓': '顿', '聖': '圣', '喬': '乔', '麥': '麦', '樂': '乐', '奧': '奥', '愛': '爱', '優': '优', '勝': '胜', '銳': '锐', '勁': '劲', '戰': '战', '神': '神', '鷹': '鹰', '獵': '猎', '豹': '豹', '虎': '虎', '獅': '狮', '鯨': '鲸', '鯊': '鲨', '翼': '翼', '網': '网', '織': '织', '針': '针', '編': '编', '膠': '胶', '壓': '压', '彈': '弹', '緩': '缓', '震': '震', '護': '护', '穩': '稳' };
+  const toSimpleTts = (str) => String(str || '').replace(/[\u4e00-\u9fff]/g, (ch) => T2S[ch] || ch);
 
   if (action === 'saveShoe') {
     const id = params.id || 'shoe_' + now.toString(36);
     const name = (params.name || '').trim();
     if (!name) return json({ ok: false, error: '請輸入鞋型名稱' }, 400);
+    const voiceName = (params.voiceName || '').trim();
     const minTemp = optNum(params.minTemp) ?? cfg.minTemp;
     const maxTemp = optNum(params.maxTemp) ?? cfg.maxTemp;
     const soleMinTemp = optNum(params.soleMinTemp);
     const soleMaxTemp = optNum(params.soleMaxTemp);
-    const item = { id, name, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard };
+    const item = { id, name, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard };
     const idx = state.shoeCatalog.findIndex((x) => x.id === id || (rawCard && x.cardUid === rawCard));
     if (idx >= 0) state.shoeCatalog[idx] = item;
     else state.shoeCatalog.push(item);
@@ -68,17 +72,19 @@ export default async (req) => {
   if (action === 'setLine') {
     const lineId = params.line || 'line2';
     const shoeName = (params.shoeName || '').trim();
+    const voiceName = (params.voiceName || '').trim();
     const minTemp = optNum(params.minTemp) ?? cfg.minTemp;
     const maxTemp = optNum(params.maxTemp) ?? cfg.maxTemp;
     const soleMinTemp = optNum(params.soleMinTemp);
     const soleMaxTemp = optNum(params.soleMaxTemp);
-    state.linePresets[lineId] = { shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard, updatedAt: now };
+    state.linePresets[lineId] = { shoeName, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard, updatedAt: now };
     // 若有填鞋型名稱，順便同步到常用鞋型清單，方便下次下拉直接選
     if (shoeName) {
       const idx = state.shoeCatalog.findIndex((x) => x.name === shoeName || (rawCard && x.cardUid === rawCard));
       const item = {
         id: idx >= 0 ? state.shoeCatalog[idx].id : 'shoe_' + now.toString(36),
         name: shoeName,
+        voiceName,
         minTemp,
         maxTemp,
         soleMinTemp,
@@ -105,6 +111,7 @@ export default async (req) => {
       const soleMax = optNum(matched.soleMaxTemp);
       state.linePresets[lineId] = {
         shoeName: matched.name,
+        voiceName: matched.voiceName || '',
         minTemp: matched.minTemp,
         maxTemp: matched.maxTemp,
         soleMinTemp: soleMin,
@@ -112,9 +119,10 @@ export default async (req) => {
         cardUid: rawCard,
         updatedAt: now,
       };
-      // 使用簡體中文＋[n1]/[n0] 逐位讀卡號標記，供榮士硬體 GBK TTS 晶片清晰播報
+      // 使用簡體中文＋[n1]/[n0] 逐位讀卡號標記，若有設「語音念法」則優先唸語音念法（避免英文逐字母拼讀）
+      const speakShoe = toSimpleTts((matched.voiceName || '').trim() || matched.name);
       const solePart = soleMin != null && soleMax != null ? `，大底温度${soleMin}到${soleMax}度` : '';
-      ttsText = `刷入鞋型温控卡[n1]${cardTail}[n0]，鞋型${matched.name}${solePart}，烘箱设定温度${matched.minTemp}到${matched.maxTemp}度`;
+      ttsText = `刷入鞋型温控卡[n1]${cardTail}[n0]，鞋型${speakShoe}${solePart}，烘箱设定温度${matched.minTemp}到${matched.maxTemp}度`;
     } else {
       beepType = '0'; // 0 = 短嘀一聲 (新卡待綁定)
       ttsText = `收到新卡号[n1]${cardTail}[n0]，请在网页绑定鞋型`;
