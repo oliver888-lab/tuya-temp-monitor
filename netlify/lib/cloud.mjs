@@ -86,18 +86,22 @@ export function getConfig() {
   return cfg;
 }
 
-// 套用某條產線動態設定的「目前生產鞋型與溫度上下限」
+// 套用某條產線動態設定的「目前生產鞋型與溫度上下限（含 PFC 大底標準溫度）」
 export function applyLinePreset(line, linePresets) {
   const p = (linePresets || {})[line.id];
-  if (!p) return { ...line, shoeName: '', cardUid: '', minTemp: null, maxTemp: null };
+  if (!p) return { ...line, shoeName: '', cardUid: '', minTemp: null, maxTemp: null, soleMinTemp: null, soleMaxTemp: null };
   const minT = Number.isFinite(Number(p.minTemp)) ? Number(p.minTemp) : null;
   const maxT = Number.isFinite(Number(p.maxTemp)) ? Number(p.maxTemp) : null;
+  const soleMinT = p.soleMinTemp !== '' && p.soleMinTemp != null && Number.isFinite(Number(p.soleMinTemp)) ? Number(p.soleMinTemp) : null;
+  const soleMaxT = p.soleMaxTemp !== '' && p.soleMaxTemp != null && Number.isFinite(Number(p.soleMaxTemp)) ? Number(p.soleMaxTemp) : null;
   return {
     ...line,
     shoeName: p.shoeName || '',
     cardUid: p.cardUid || '',
     minTemp: minT,
     maxTemp: maxT,
+    soleMinTemp: soleMinT,
+    soleMaxTemp: soleMaxT,
     updatedAt: p.updatedAt || null,
     sensors: line.sensors.map((s) => ({
       ...s,

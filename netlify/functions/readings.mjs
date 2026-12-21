@@ -97,6 +97,8 @@ export default async (req) => {
       cardUid: line.cardUid || '',
       minTemp: line.minTemp ?? line.sensors[0]?.minTemp ?? cfg.minTemp,
       maxTemp: line.maxTemp ?? line.sensors[0]?.maxTemp ?? cfg.maxTemp,
+      soleMinTemp: line.soleMinTemp ?? null,
+      soleMaxTemp: line.soleMaxTemp ?? null,
       sensors: line.sensors.map((sensor) => {
         let pts, latest, stale, lastAlarmAt;
         if (cfg.mock) {

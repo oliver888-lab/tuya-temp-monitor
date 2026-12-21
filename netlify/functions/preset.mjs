@@ -41,13 +41,17 @@ export default async (req) => {
   // 若帶有讀卡機常見卡號欄位 (card / uid / cardno / cardUid)，視為 RFID 刷卡事件
   const rawCard = (params.card || params.uid || params.cardno || params.cardUid || '').trim().toUpperCase();
 
+  const optNum = (v) => (v !== undefined && v !== null && String(v).trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+
   if (action === 'saveShoe') {
     const id = params.id || 'shoe_' + now.toString(36);
     const name = (params.name || '').trim();
     if (!name) return json({ ok: false, error: '請輸入鞋型名稱' }, 400);
-    const minTemp = Number.isFinite(Number(params.minTemp)) && params.minTemp !== '' ? Number(params.minTemp) : cfg.minTemp;
-    const maxTemp = Number.isFinite(Number(params.maxTemp)) && params.maxTemp !== '' ? Number(params.maxTemp) : cfg.maxTemp;
-    const item = { id, name, minTemp, maxTemp, cardUid: rawCard };
+    const minTemp = optNum(params.minTemp) ?? cfg.minTemp;
+    const maxTemp = optNum(params.maxTemp) ?? cfg.maxTemp;
+    const soleMinTemp = optNum(params.soleMinTemp);
+    const soleMaxTemp = optNum(params.soleMaxTemp);
+    const item = { id, name, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard };
     const idx = state.shoeCatalog.findIndex((x) => x.id === id || (rawCard && x.cardUid === rawCard));
     if (idx >= 0) state.shoeCatalog[idx] = item;
     else state.shoeCatalog.push(item);
@@ -64,13 +68,23 @@ export default async (req) => {
   if (action === 'setLine') {
     const lineId = params.line || 'line2';
     const shoeName = (params.shoeName || '').trim();
-    const minTemp = Number.isFinite(Number(params.minTemp)) && params.minTemp !== '' ? Number(params.minTemp) : cfg.minTemp;
-    const maxTemp = Number.isFinite(Number(params.maxTemp)) && params.maxTemp !== '' ? Number(params.maxTemp) : cfg.maxTemp;
-    state.linePresets[lineId] = { shoeName, minTemp, maxTemp, cardUid: rawCard, updatedAt: now };
+    const minTemp = optNum(params.minTemp) ?? cfg.minTemp;
+    const maxTemp = optNum(params.maxTemp) ?? cfg.maxTemp;
+    const soleMinTemp = optNum(params.soleMinTemp);
+    const soleMaxTemp = optNum(params.soleMaxTemp);
+    state.linePresets[lineId] = { shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard, updatedAt: now };
     // 若有填鞋型名稱，順便同步到常用鞋型清單，方便下次下拉直接選
     if (shoeName) {
       const idx = state.shoeCatalog.findIndex((x) => x.name === shoeName || (rawCard && x.cardUid === rawCard));
-      const item = { id: idx >= 0 ? state.shoeCatalog[idx].id : 'shoe_' + now.toString(36), name: shoeName, minTemp, maxTemp, cardUid: rawCard || (idx >= 0 ? state.shoeCatalog[idx].cardUid : '') };
+      const item = {
+        id: idx >= 0 ? state.shoeCatalog[idx].id : 'shoe_' + now.toString(36),
+        name: shoeName,
+        minTemp,
+        maxTemp,
+        soleMinTemp,
+        soleMaxTemp,
+        cardUid: rawCard || (idx >= 0 ? state.shoeCatalog[idx].cardUid : ''),
+      };
       if (idx >= 0) state.shoeCatalog[idx] = item;
       else state.shoeCatalog.push(item);
     }
@@ -81,25 +95,29 @@ export default async (req) => {
   // RFID 讀卡機自動刷卡觸發 (預設綁定 A2 線 = line2，也可在網址帶 ?line=line1)
   if (rawCard) {
     const lineId = params.line || 'line2';
-    const lineObj = cfg.lines.find((l) => l.id === lineId) || { id: lineId, name: lineId };
     const matched = state.shoeCatalog.find((x) => (x.cardUid || '').toUpperCase() === rawCard);
     state.lastRfid = { cardUid: rawCard, lineId, at: now, matchedShoe: matched ? matched.name : null };
+    const cardTail = rawCard.slice(-4);
     let ttsText;
     let beepType = '1'; // 1 = 短嘀兩聲 (成功)
     if (matched) {
+      const soleMin = optNum(matched.soleMinTemp);
+      const soleMax = optNum(matched.soleMaxTemp);
       state.linePresets[lineId] = {
         shoeName: matched.name,
         minTemp: matched.minTemp,
         maxTemp: matched.maxTemp,
+        soleMinTemp: soleMin,
+        soleMaxTemp: soleMax,
         cardUid: rawCard,
         updatedAt: now,
       };
-      // 使用簡體中文供榮士硬體 GB2312/GBK TTS 晶片清晰播報
-      const cnLine = String(lineObj.name).replace(/線/g, '线').replace(/層/g, '层').replace(/區/g, '区');
-      ttsText = `${cnLine}已切换为 ${matched.name}，标准温度 ${matched.minTemp} 到 ${matched.maxTemp} 度`;
+      // 使用簡體中文＋[n1]/[n0] 逐位讀卡號標記，供榮士硬體 GBK TTS 晶片清晰播報
+      const solePart = soleMin != null && soleMax != null ? `，大底温度${soleMin}到${soleMax}度` : '';
+      ttsText = `刷入鞋型温控卡[n1]${cardTail}[n0]，鞋型${matched.name}${solePart}，烘箱设定温度${matched.minTemp}到${matched.maxTemp}度`;
     } else {
       beepType = '0'; // 0 = 短嘀一聲 (新卡待綁定)
-      ttsText = `收到新卡号 ${rawCard.slice(-4)}，请在网页绑定鞋型`;
+      ttsText = `收到新卡号[n1]${cardTail}[n0]，请在网页绑定鞋型`;
     }
     if (!cfg.mock) await s.setJSON('state', state);
     if (params.format === 'json') {

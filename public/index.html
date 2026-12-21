@@ -197,19 +197,23 @@
   <div class="note" id="bigNote"></div>
 </dialog>
 
-<dialog id="shoeDlg" style="width:min(460px, 94vw)">
+<dialog id="shoeDlg" style="width:min(490px, 94vw)">
   <div class="dhead">
     <h3 id="shoeDlgTitle">設定生產鞋型與溫度標準</h3>
     <button class="btn" id="shoeDlgClose">✕</button>
   </div>
-  <div class="form-grid">
+  <div class="form-grid" style="grid-template-columns: 135px 1fr;">
     <label id="lblShoePreset">快速套用配方</label>
     <select id="shoeSelect"><option value="">— 手動輸入或選擇已存鞋型 —</option></select>
     <label id="lblShoeName">目前生產鞋型</label>
-    <input type="text" id="shoeNameInput" placeholder="例如：Nike-Air-01（留空代表預設標準）">
-    <label id="lblShoeMin">標準下限 (°C)</label>
+    <input type="text" id="shoeNameInput" placeholder="例如：cloud tilt（留空代表預設標準）">
+    <label id="lblSoleMin">大底溫度下限 PFC (°C)</label>
+    <input type="number" step="0.5" id="shoeSoleMinInput" placeholder="依 PFC 標準，例如 50">
+    <label id="lblSoleMax">大底溫度上限 PFC (°C)</label>
+    <input type="number" step="0.5" id="shoeSoleMaxInput" placeholder="依 PFC 標準，例如 55">
+    <label id="lblShoeMin">烘箱設定下限 (°C)</label>
     <input type="number" step="0.5" id="shoeMinInput" value="45">
-    <label id="lblShoeMax">標準上限 (°C)</label>
+    <label id="lblShoeMax">烘箱設定上限 (°C)</label>
     <input type="number" step="0.5" id="shoeMaxInput" value="55">
     <label id="lblShoeCard">綁定 RFID 卡號</label>
     <div style="display:flex;gap:6px">
@@ -217,7 +221,7 @@
       <button class="btn" type="button" id="useLastCardBtn" title="填入讀卡機最近一次刷到的卡號">帶入剛刷的卡</button>
     </div>
   </div>
-  <div class="note" id="lastRfidNote">提示：設定後，該產線的上下限紅虛線與警報門檻會立即更新，並自動存入常用鞋型配方。</div>
+  <div class="note" id="lastRfidNote">提示：設定後，該產線的上下限紅虛線會立即更新，刷卡機也會自動唸出鞋型、PFC 大底溫度與烘箱設定溫度。</div>
   <div class="form-actions">
     <button class="btn" type="button" id="shoeResetBtn">恢復預設 (45~55°C)</button>
     <button class="btn on" type="button" id="shoeSaveBtn">儲存並套用</button>
@@ -294,7 +298,8 @@ const I18N = {
     close: '✕ 關閉',
     openBigTitle: (name) => `開啟 ${name} 的大曲線圖`,
     shoeTagTitle: '點擊設定此產線目前生產的鞋型與溫度上下限（或由 RFID 刷卡自動切換）',
-    shoeActive: (name, lo, hi) => `👟 鞋型：${name} (${lo}~${hi}°C) ✎`,
+    shoeActive: (name, lo, hi, sLo, sHi) =>
+      `👟 鞋型：${name}` + (sLo != null && sHi != null ? ` · 大底(PFC) ${sLo}~${sHi}°C` : '') + ` · 烘箱 ${lo}~${hi}°C ✎`,
     shoeDefault: (lo, hi) => `👟 設定鞋型 (${lo}~${hi}°C) ✎`,
     beepBtn: '🔔 響3聲',
     beepTitle: '讓現場溫度計連續響 3 聲 (約 3.5 秒) 後自動停，並進入 30 分鐘冷卻',
@@ -341,9 +346,14 @@ const I18N = {
     lblShoePreset: '快速套用配方',
     shoeSelectOpt: '— 手動輸入或選擇已存鞋型 —',
     lblShoeName: '目前生產鞋型',
-    shoeNamePh: '例如：Nike-Air-01（留空代表預設標準）',
-    lblShoeMin: '標準下限 (°C)',
-    lblShoeMax: '標準上限 (°C)',
+    shoeNamePh: '例如：cloud tilt（留空代表預設標準）',
+    lblSoleMin: '大底溫度下限 PFC (°C)',
+    lblSoleMax: '大底溫度上限 PFC (°C)',
+    soleMinPh: '依 PFC 標準，例如 50',
+    soleMaxPh: '依 PFC 標準，例如 55',
+    lblShoeMin: '烘箱設定下限 (°C)',
+    lblShoeMax: '烘箱設定上限 (°C)',
+    soleTagShort: (lo, hi) => ` · 大底PFC ${lo}~${hi}°C`,
     lblShoeCard: '綁定 RFID 卡號',
     shoeCardPh: '選填，刷卡機讀到的卡號',
     useLastCardBtn: '帶入剛刷的卡',
@@ -421,7 +431,8 @@ const I18N = {
     close: '✕ Đóng',
     openBigTitle: (name) => `Mở biểu đồ chi tiết của ${name}`,
     shoeTagTitle: 'Bấm để cài đặt mã giày và giới hạn nhiệt độ (hoặc tự đổi bằng thẻ RFID)',
-    shoeActive: (name, lo, hi) => `👟 Mã giày: ${name} (${lo}~${hi}°C) ✎`,
+    shoeActive: (name, lo, hi, sLo, sHi) =>
+      `👟 Mã giày: ${name}` + (sLo != null && sHi != null ? ` · Đế(PFC) ${sLo}~${sHi}°C` : '') + ` · Lò ${lo}~${hi}°C ✎`,
     shoeDefault: (lo, hi) => `👟 Cài mã giày (${lo}~${hi}°C) ✎`,
     beepBtn: '🔔 Kêu 3 tiếng',
     beepTitle: 'Bấm để còi tại chuyền kêu 3 tiếng (~3.5 giây) rồi tự tắt, tạm nghỉ 30 phút',
@@ -468,9 +479,14 @@ const I18N = {
     lblShoePreset: 'Chọn nhanh công thức',
     shoeSelectOpt: '— Nhập tay hoặc chọn mã giày đã lưu —',
     lblShoeName: 'Mã giày đang chạy',
-    shoeNamePh: 'Ví dụ: Nike-Air-01 (để trống = tiêu chuẩn mặc định)',
-    lblShoeMin: 'Giới hạn dưới (°C)',
-    lblShoeMax: 'Giới hạn trên (°C)',
+    shoeNamePh: 'Ví dụ: cloud tilt (để trống = tiêu chuẩn mặc định)',
+    lblSoleMin: 'Nhiệt độ đế PFC dưới (°C)',
+    lblSoleMax: 'Nhiệt độ đế PFC trên (°C)',
+    soleMinPh: 'Theo chuẩn PFC, ví dụ 50',
+    soleMaxPh: 'Theo chuẩn PFC, ví dụ 55',
+    lblShoeMin: 'Cài đặt lò sấy dưới (°C)',
+    lblShoeMax: 'Cài đặt lò sấy trên (°C)',
+    soleTagShort: (lo, hi) => ` · Đế PFC ${lo}~${hi}°C`,
     lblShoeCard: 'Gắn mã thẻ RFID',
     shoeCardPh: 'Tùy chọn, mã thẻ từ máy quẹt',
     useLastCardBtn: 'Lấy thẻ vừa quẹt',
@@ -719,6 +735,10 @@ function applyStaticLang() {
   $('lblShoePreset').textContent = tr('lblShoePreset');
   $('lblShoeName').textContent = tr('lblShoeName');
   $('shoeNameInput').placeholder = tr('shoeNamePh');
+  $('lblSoleMin').textContent = tr('lblSoleMin');
+  $('lblSoleMax').textContent = tr('lblSoleMax');
+  $('shoeSoleMinInput').placeholder = tr('soleMinPh');
+  $('shoeSoleMaxInput').placeholder = tr('soleMaxPh');
   $('lblShoeMin').textContent = tr('lblShoeMin');
   $('lblShoeMax').textContent = tr('lblShoeMax');
   $('lblShoeCard').textContent = tr('lblShoeCard');
@@ -1206,7 +1226,7 @@ function render(d) {
     if (shoeBtn) {
       shoeBtn.classList.toggle('active', !!line.shoeName);
       shoeBtn.textContent = line.shoeName
-        ? tr('shoeActive', line.shoeName, lMin, lMax)
+        ? tr('shoeActive', line.shoeName, lMin, lMax, line.soleMinTemp, line.soleMaxTemp)
         : tr('shoeDefault', lMin, lMax);
     }
     for (const s of line.sensors) {
@@ -1356,12 +1376,17 @@ function openShoeDlg(lineId) {
   if (!line) return;
   $('shoeDlgTitle').textContent = tr('shoeDlgTitle', trName(line.name));
   $('shoeNameInput').value = line.shoeName || '';
+  $('shoeSoleMinInput').value = line.soleMinTemp != null ? line.soleMinTemp : '';
+  $('shoeSoleMaxInput').value = line.soleMaxTemp != null ? line.soleMaxTemp : '';
   $('shoeMinInput').value = line.minTemp ?? latestData?.minTemp ?? 45;
   $('shoeMaxInput').value = line.maxTemp ?? latestData?.maxTemp ?? 55;
   $('shoeCardInput').value = line.cardUid || '';
   const catalog = latestData?.shoeCatalog || [];
   $('shoeSelect').innerHTML = `<option value="">${esc(tr('shoeSelectOpt'))}</option>` +
-    catalog.map((c, idx) => `<option value="${idx}">${esc(c.name)} (${c.minTemp}~${c.maxTemp}°C${c.cardUid ? ' · ' + tr('cardShort') + esc(c.cardUid) : ''})</option>`).join('');
+    catalog.map((c, idx) => {
+      const soleTxt = c.soleMinTemp != null && c.soleMaxTemp != null ? tr('soleTagShort', c.soleMinTemp, c.soleMaxTemp) : '';
+      return `<option value="${idx}">${esc(c.name)} (${c.minTemp}~${c.maxTemp}°C${soleTxt}${c.cardUid ? ' · ' + tr('cardShort') + esc(c.cardUid) : ''})</option>`;
+    }).join('');
   const rfid = latestData?.lastRfid;
   $('lastRfidNote').textContent = rfid
     ? tr('rfidRecent', rfid.cardUid, hm(rfid.at), rfid.matchedShoe)
@@ -1374,6 +1399,8 @@ $('shoeSelect').addEventListener('change', (e) => {
   const item = (latestData?.shoeCatalog || [])[Number(idx)];
   if (!item) return;
   $('shoeNameInput').value = item.name;
+  $('shoeSoleMinInput').value = item.soleMinTemp != null ? item.soleMinTemp : '';
+  $('shoeSoleMaxInput').value = item.soleMaxTemp != null ? item.soleMaxTemp : '';
   $('shoeMinInput').value = item.minTemp;
   $('shoeMaxInput').value = item.maxTemp;
   $('shoeCardInput').value = item.cardUid || '';
@@ -1385,7 +1412,7 @@ $('useLastCardBtn').addEventListener('click', () => {
 $('shoeDlgClose').addEventListener('click', () => $('shoeDlg').close());
 $('shoeDlg').addEventListener('click', (e) => { if (e.target === $('shoeDlg')) $('shoeDlg').close(); });
 
-async function saveLineShoe(shoeName, minTemp, maxTemp, cardUid) {
+async function saveLineShoe(shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid) {
   if (!editingLineId) return;
   const btn = $('shoeSaveBtn');
   btn.disabled = true;
@@ -1393,7 +1420,7 @@ async function saveLineShoe(shoeName, minTemp, maxTemp, cardUid) {
     await fetch('/api/preset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'setLine', line: editingLineId, shoeName, minTemp, maxTemp, cardUid }),
+      body: JSON.stringify({ action: 'setLine', line: editingLineId, shoeName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid }),
     });
     $('shoeDlg').close();
     await refresh();
@@ -1402,10 +1429,19 @@ async function saveLineShoe(shoeName, minTemp, maxTemp, cardUid) {
   }
 }
 $('shoeSaveBtn').addEventListener('click', () => {
-  saveLineShoe($('shoeNameInput').value.trim(), Number($('shoeMinInput').value) || 45, Number($('shoeMaxInput').value) || 55, $('shoeCardInput').value.trim());
+  const sMinRaw = $('shoeSoleMinInput').value.trim();
+  const sMaxRaw = $('shoeSoleMaxInput').value.trim();
+  saveLineShoe(
+    $('shoeNameInput').value.trim(),
+    Number($('shoeMinInput').value) || 45,
+    Number($('shoeMaxInput').value) || 55,
+    sMinRaw === '' ? '' : Number(sMinRaw),
+    sMaxRaw === '' ? '' : Number(sMaxRaw),
+    $('shoeCardInput').value.trim()
+  );
 });
 $('shoeResetBtn').addEventListener('click', () => {
-  saveLineShoe('', 45, 55, '');
+  saveLineShoe('', 45, 55, '', '', '');
 });
 
 // ---- 雙軌連線控制列與設定視窗 (僅本地雙軌伺服器使用) ----

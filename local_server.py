@@ -272,7 +272,7 @@ def apply_line_preset(line):
     default_min = line["sensors"][0]["minTemp"] if line.get("sensors") else CFG["minTemp"]
     default_max = line["sensors"][0]["maxTemp"] if line.get("sensors") else CFG["maxTemp"]
     if not p:
-        return {**line, "shoeName": "", "cardUid": "", "minTemp": default_min, "maxTemp": default_max}
+        return {**line, "shoeName": "", "cardUid": "", "minTemp": default_min, "maxTemp": default_max, "soleMinTemp": None, "soleMaxTemp": None}
     min_t = float(p.get("minTemp") if p.get("minTemp") is not None else default_min)
     max_t = float(p.get("maxTemp") if p.get("maxTemp") is not None else default_max)
     return {
@@ -281,6 +281,8 @@ def apply_line_preset(line):
         "cardUid": p.get("cardUid", ""),
         "minTemp": min_t,
         "maxTemp": max_t,
+        "soleMinTemp": p.get("soleMinTemp"),
+        "soleMaxTemp": p.get("soleMaxTemp"),
         "sensors": [{**s, "minTemp": min_t, "maxTemp": max_t} for s in line["sensors"]],
     }
 
@@ -950,6 +952,8 @@ def build_readings(query):
                 "cardUid": line.get("cardUid", ""),
                 "minTemp": line.get("minTemp", CFG["minTemp"]),
                 "maxTemp": line.get("maxTemp", CFG["maxTemp"]),
+                "soleMinTemp": line.get("soleMinTemp"),
+                "soleMaxTemp": line.get("soleMaxTemp"),
                 "sensors": out_sensors,
             })
         return {
@@ -1086,18 +1090,24 @@ class Handler(BaseHTTPRequestHandler):
                 sname = (query.get("shoeName", [""])[0] or "").strip()
                 min_t = float(query.get("minTemp", [CFG["minTemp"]])[0] or CFG["minTemp"])
                 max_t = float(query.get("maxTemp", [CFG["maxTemp"]])[0] or CFG["maxTemp"])
+                raw_smin = (query.get("soleMinTemp", [""])[0] or "").strip()
+                raw_smax = (query.get("soleMaxTemp", [""])[0] or "").strip()
+                smin_t = float(raw_smin) if raw_smin not in ("", "None", "null") else None
+                smax_t = float(raw_smax) if raw_smax not in ("", "None", "null") else None
                 cuid = (query.get("cardUid", [""])[0] or "").strip().upper()
                 STATE["linePresets"][lid] = {
                     "shoeName": sname,
                     "minTemp": min_t,
                     "maxTemp": max_t,
+                    "soleMinTemp": smin_t,
+                    "soleMaxTemp": smax_t,
                     "cardUid": cuid,
                     "updatedAt": now,
                 }
                 if sname:
                     cat = STATE.setdefault("shoeCatalog", [])
                     idx = next((i for i, x in enumerate(cat) if x.get("name") == sname), -1)
-                    item = {"id": f"shoe_{now}", "name": sname, "minTemp": min_t, "maxTemp": max_t, "cardUid": cuid}
+                    item = {"id": f"shoe_{now}", "name": sname, "minTemp": min_t, "maxTemp": max_t, "soleMinTemp": smin_t, "soleMaxTemp": smax_t, "cardUid": cuid}
                     if idx >= 0:
                         cat[idx] = item
                     else:
