@@ -33,7 +33,12 @@ export default async (req) => {
   const now = Date.now();
 
   const action = params.action || '';
-  // 若帶有讀卡機常見卡號欄位 (card / uid / cardno / info)，視為 RFID 刷卡事件
+  const infoSeq = String(params.info || '0');
+  // 讀卡機心跳包（無刷卡號）直接回 200，不覆蓋最後刷卡紀錄
+  if (params.heartbeattype && !params.card && !params.uid && !params.cardno && !params.cardUid) {
+    return json({ ok: true, heartbeat: true, info: infoSeq });
+  }
+  // 若帶有讀卡機常見卡號欄位 (card / uid / cardno / cardUid)，視為 RFID 刷卡事件
   const rawCard = (params.card || params.uid || params.cardno || params.cardUid || '').trim().toUpperCase();
 
   if (action === 'saveShoe') {
@@ -80,6 +85,7 @@ export default async (req) => {
     const matched = state.shoeCatalog.find((x) => (x.cardUid || '').toUpperCase() === rawCard);
     state.lastRfid = { cardUid: rawCard, lineId, at: now, matchedShoe: matched ? matched.name : null };
     let ttsText;
+    let beepType = '1'; // 1 = 短嘀兩聲 (成功)
     if (matched) {
       state.linePresets[lineId] = {
         shoeName: matched.name,
@@ -88,14 +94,20 @@ export default async (req) => {
         cardUid: rawCard,
         updatedAt: now,
       };
-      ttsText = `${lineObj.name}已切換為 ${matched.name}，標準溫度 ${matched.minTemp} 到 ${matched.maxTemp} 度`;
+      // 使用簡體中文供榮士硬體 GB2312/GBK TTS 晶片清晰播報
+      const cnLine = String(lineObj.name).replace(/線/g, '线').replace(/層/g, '层').replace(/區/g, '区');
+      ttsText = `${cnLine}已切换为 ${matched.name}，标准温度 ${matched.minTemp} 到 ${matched.maxTemp} 度`;
     } else {
-      ttsText = `收到新卡號 ${rawCard.slice(-4)}，請在網頁綁定鞋型`;
+      beepType = '0'; // 0 = 短嘀一聲 (新卡待綁定)
+      ttsText = `收到新卡号 ${rawCard.slice(-4)}，请在网页绑定鞋型`;
     }
     if (!cfg.mock) await s.setJSON('state', state);
-    // 同時相容一般 JSON 與榮士 HTTP 讀卡機回傳格式 (Strings / tts)
+    if (params.format === 'json') {
+      return json({ ok: true, info: infoSeq, cardUid: rawCard, lineId, matched: matched || null, beeptype: beepType, tts: ttsText });
+    }
+    // 同時相容一般文字與榮士 HTTP 讀卡機回傳格式
     return new Response(
-      `Strings=${ttsText}&tts=${ttsText}&json=` + JSON.stringify({ ok: true, cardUid: rawCard, lineId, matched, tts: ttsText }),
+      `Strings=${ttsText}&tts=${ttsText}&json=` + JSON.stringify({ ok: true, info: infoSeq, cardUid: rawCard, lineId, matched: matched || null, beeptype: beepType, tts: ttsText }),
       { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }
     );
   }
