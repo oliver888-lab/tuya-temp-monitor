@@ -21,6 +21,17 @@
   .head-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
   .btn-report { border:1px solid var(--accent); background:rgba(37,99,235,.08); color:var(--accent); padding:4px 10px; border-radius:8px; cursor:pointer; font-size:.8rem; font-weight:600; white-space:nowrap; }
   .btn-report:hover { background:var(--accent); color:#fff; }
+  .btn-catalog { border:1px solid #059669; background:rgba(5,150,105,.08); color:#059669; padding:4px 10px; border-radius:8px; cursor:pointer; font-size:.8rem; font-weight:600; white-space:nowrap; }
+  .btn-catalog:hover { background:#059669; color:#fff; }
+  .cat-box { border:1px solid var(--border); border-radius:10px; padding:12px 14px; background:var(--bg); margin-top:14px; }
+  .cat-grid { display:grid; grid-template-columns: repeat(2, 1fr); gap:10px 14px; margin-top:8px; font-size:.86rem; }
+  @media (max-width: 640px) { .cat-grid { grid-template-columns: 1fr; } }
+  .cat-grid label { display:block; font-size:.76rem; color:var(--muted); margin-bottom:3px; }
+  .cat-grid input { width:100%; border:1px solid var(--border); background:var(--card); color:var(--text); padding:6px 9px; border-radius:7px; font-size:.88rem; }
+  .cat-chip { display:inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.8rem; padding:2px 7px; border-radius:6px; background:var(--bg); border:1px solid var(--border); }
+  .cat-chip b { color:var(--accent); }
+  .btn-sm { padding:3px 8px; font-size:.76rem; }
+  .btn-del:hover { border-color:var(--drop); color:var(--drop); }
   .btn-lang { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); background:var(--card); color:var(--text); padding:4px 10px; border-radius:8px; cursor:pointer; font-size:.8rem; font-weight:600; white-space:nowrap; }
   .btn-lang:hover { border-color:#da251d; }
   .btn-lang.vi-on { border-color:#da251d; background:rgba(218,37,29,.08); color:#da251d; }
@@ -142,6 +153,7 @@
           </svg>
           <span id="langLabel">Tiếng Việt</span>
         </button>
+        <button class="btn-catalog" id="catalogBtn" type="button" title="集中管理全廠共用的鞋型與 RFID 溫控卡清單（支援多卡 × 多產線共用）">💳 鞋型卡片庫</button>
         <button class="btn-report" id="reportBtn" type="button" title="查看爐內溫度計與現場大底實測的精簡對比驗證結論">📊 對比報告</button>
       </div>
       <div class="rules" id="rules">標準 45~55°C · 警示 07:30~11:20、12:30~18:30</div>
@@ -223,10 +235,72 @@
       <button class="btn" type="button" id="useLastCardBtn" title="填入讀卡機最近一次刷到的卡號">帶入剛刷的卡</button>
     </div>
   </div>
-  <div class="note" id="lastRfidNote">提示：設定後，該產線的上下限紅虛線會立即更新，刷卡機也會自動唸出鞋型、PFC 大底溫度與烘箱設定溫度。</div>
-  <div class="form-actions">
-    <button class="btn" type="button" id="shoeResetBtn">恢復預設 (45~55°C)</button>
-    <button class="btn on" type="button" id="shoeSaveBtn">儲存並套用</button>
+  <div class="note" id="lastRfidNote">提示：此視窗用於快速切換此產線目前生產的鞋型；若要新增或管理多張 RFID 卡片，請點「管理全部卡片庫」。</div>
+  <div class="form-actions" style="justify-content:space-between;flex-wrap:wrap">
+    <button class="btn" type="button" id="openCatFromShoeBtn">💳 管理全部卡片庫</button>
+    <div style="display:flex;gap:8px">
+      <button class="btn" type="button" id="shoeResetBtn">恢復預設 (45~55°C)</button>
+      <button class="btn on" type="button" id="shoeSaveBtn">套用到此產線</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="catalogDlg" style="width:min(880px, 96vw)">
+  <div class="dhead">
+    <h3 id="catDlgTitle">💳 全廠鞋型卡片庫（所有產線共用）</h3>
+    <button class="btn" id="catDlgClose">✕ 關閉</button>
+  </div>
+  <div class="note" id="catIntro" style="margin:0 0 10px">在這裡集中管理所有鞋型與 RFID 溫控卡（不限數量）；建好後 A1 / A2 / A3 三條產線皆可共用同一張卡片，刷哪條線就切換哪條線。</div>
+  <div class="scroll" style="max-height:36vh;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
+    <table id="catTable">
+      <thead><tr id="catCols"><th>RFID 卡號</th><th>鞋型名稱</th><th>語音念法</th><th>大底 (PFC)</th><th>烘箱設定</th><th>操作</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="empty" id="catEmpty" style="padding:14px;text-align:center">尚未建立任何鞋型卡片，請在下方新增第一張卡。</div>
+  </div>
+
+  <div class="cat-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <strong id="catFormHeading" style="font-size:.92rem">＋ 新增鞋型卡片</strong>
+      <span class="note" id="catRfidBanner" style="margin:0"></span>
+    </div>
+    <div class="cat-grid">
+      <div>
+        <label id="lblCatName">鞋型名稱（網頁顯示）</label>
+        <input type="text" id="catName" placeholder="例如：cloud tilt">
+      </div>
+      <div>
+        <label id="lblCatVoice">語音念法（選填，避免英文拼字母）</label>
+        <input type="text" id="catVoice" placeholder="例如：克勞德 踢爾（留空直接唸鞋型）">
+      </div>
+      <div>
+        <label id="lblCatSole">大底溫度 PFC 標準 (°C)</label>
+        <div style="display:flex;align-items:center;gap:6px">
+          <input type="number" step="0.5" id="catSoleMin" placeholder="下限 例如 50">
+          <span>~</span>
+          <input type="number" step="0.5" id="catSoleMax" placeholder="上限 例如 55">
+        </div>
+      </div>
+      <div>
+        <label id="lblCatOven">烘箱設定溫度 (°C，圖表紅虛線)</label>
+        <div style="display:flex;align-items:center;gap:6px">
+          <input type="number" step="0.5" id="catMin" value="45" placeholder="下限 例如 47">
+          <span>~</span>
+          <input type="number" step="0.5" id="catMax" value="55" placeholder="上限 例如 53">
+        </div>
+      </div>
+      <div style="grid-column: 1 / -1">
+        <label id="lblCatCard">綁定 RFID 卡號</label>
+        <div style="display:flex;gap:8px">
+          <input type="text" id="catCard" placeholder="請先在讀卡機刷卡，再按右邊「帶入剛刷的卡」或手動輸入">
+          <button class="btn" type="button" id="catUseLastBtn">帶入剛刷的卡</button>
+        </div>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" type="button" id="catClearBtn">清空 / 新增下一張</button>
+      <button class="btn on" type="button" id="catSaveBtn">儲存到卡片庫</button>
+    </div>
   </div>
 </dialog>
 
@@ -287,6 +361,8 @@ const I18N = {
     langBtnTitle: '切換越南語 / Chuyển sang Tiếng Việt',
     reportBtn: '📊 對比報告',
     reportBtnTitle: '查看爐內溫度計與現場大底實測的精簡對比驗證結論',
+    catalogBtn: '💳 鞋型卡片庫',
+    catalogBtnTitle: '集中管理全廠共用的鞋型與 RFID 溫控卡清單（支援多卡 × 多產線共用）',
     rules: '標準 45~55°C · 警示 07:30~11:20、12:30~18:30',
     banner: '示範模式：目前顯示的是假資料，尚未連接塗鴉裝置。',
     connecting: '連線中…',
@@ -367,7 +443,29 @@ const I18N = {
     rfidHint: '提示：設定後，該產線的上下限紅虛線與警報門檻會立即更新，並自動存入常用鞋型配方。',
     cardShort: '卡:',
     shoeResetBtn: '恢復預設 (45~55°C)',
-    shoeSaveBtn: '儲存並套用',
+    shoeSaveBtn: '套用到此產線',
+    openCatFromShoeBtn: '💳 管理全部卡片庫',
+    catDlgTitle: '💳 全廠鞋型卡片庫（所有產線共用）',
+    catIntro: '在這裡集中管理所有鞋型與 RFID 溫控卡（不限數量）；建好後 A1 / A2 / A3 三條產線皆可共用同一張卡片，刷哪條線就切換哪條線。',
+    catCols: ['RFID 卡號', '鞋型名稱', '語音念法', '大底 (PFC)', '烘箱設定', '操作'],
+    catEmpty: '尚未建立任何鞋型卡片，請在下方新增第一張卡。',
+    catFormAdd: '＋ 新增鞋型卡片',
+    catFormEdit: (name) => `✎ 編輯鞋型卡片：${name}`,
+    lblCatName: '鞋型名稱（網頁顯示）',
+    lblCatVoice: '語音念法（選填，避免英文拼字母）',
+    lblCatSole: '大底溫度 PFC 標準 (°C)',
+    lblCatOven: '烘箱設定溫度 (°C，圖表紅虛線)',
+    lblCatCard: '綁定 RFID 卡號',
+    catCardPh: '請先在讀卡機刷卡，再按右邊「帶入剛刷的卡」或手動輸入',
+    catClearBtn: '清空 / 新增下一張',
+    catSaveBtn: '儲存到卡片庫',
+    catUpdateBtn: '更新此張卡片',
+    catEditBtn: '編輯',
+    catDelBtn: '刪除',
+    catNeedName: '請先輸入鞋型名稱！',
+    catDelConfirm: (name) => `確定要從卡片庫刪除「${name}」嗎？`,
+    catUnbound: '未綁卡',
+    catSavedOk: '✓ 已存入卡片庫',
     reportTitle: '📊 實測對比報告：爐內溫度計 vs 大底實測（11/25～11/26）',
     dualModeAuto: '自動雙軌',
     dualModeLan: '模擬塗鴉失效 (廠內Wi-Fi)',
@@ -422,6 +520,8 @@ const I18N = {
     langBtnTitle: '切換繁體中文 / Chuyển sang Tiếng Trung',
     reportBtn: '📊 Báo cáo đối chiếu',
     reportBtnTitle: 'Xem kết luận đối chiếu nhiệt độ trong lò và nhiệt độ đế thực tế',
+    catalogBtn: '💳 Kho thẻ mã giày',
+    catalogBtnTitle: 'Quản lý tập trung tất cả mã giày & thẻ RFID dùng chung cho các chuyền',
     rules: 'Tiêu chuẩn 45~55°C · Cảnh báo 07:30~11:20, 12:30~18:30',
     banner: 'Chế độ mô phỏng: Đang hiển thị dữ liệu mẫu, chưa kết nối thiết bị Tuya.',
     connecting: 'Đang kết nối…',
@@ -502,7 +602,29 @@ const I18N = {
     rfidHint: 'Ghi chú: Sau khi lưu, giới hạn đỏ và ngưỡng cảnh báo của chuyền sẽ cập nhật ngay và tự lưu vào danh sách mã giày.',
     cardShort: 'Thẻ:',
     shoeResetBtn: 'Khôi phục mặc định (45~55°C)',
-    shoeSaveBtn: 'Lưu & Áp dụng',
+    shoeSaveBtn: 'Áp dụng cho chuyền này',
+    openCatFromShoeBtn: '💳 Quản lý kho thẻ',
+    catDlgTitle: '💳 Kho thẻ mã giày toàn xưởng (dùng chung mọi chuyền)',
+    catIntro: 'Quản lý tập trung tất cả mã giày & thẻ RFID (không giới hạn số lượng). Dùng chung cho chuyền A1 / A2 / A3 — quẹt thẻ ở chuyền nào sẽ tự chuyển chuyền đó.',
+    catCols: ['Mã thẻ RFID', 'Tên mã giày', 'Cách đọc loa', 'Đế (PFC)', 'Lò sấy', 'Thao tác'],
+    catEmpty: 'Chưa có thẻ mã giày nào. Hãy thêm thẻ đầu tiên ở bên dưới.',
+    catFormAdd: '＋ Thêm thẻ mã giày mới',
+    catFormEdit: (name) => `✎ Chỉnh sửa thẻ: ${name}`,
+    lblCatName: 'Tên mã giày (hiển thị web)',
+    lblCatVoice: 'Cách đọc loa (tùy chọn)',
+    lblCatSole: 'Nhiệt độ đế chuẩn PFC (°C)',
+    lblCatOven: 'Cài đặt nhiệt độ lò sấy (°C)',
+    lblCatCard: 'Gắn mã thẻ RFID',
+    catCardPh: 'Quẹt thẻ trước rồi bấm "Lấy thẻ vừa quẹt" hoặc nhập tay',
+    catClearBtn: 'Xóa trắng / Thêm thẻ mới',
+    catSaveBtn: 'Lưu vào kho thẻ',
+    catUpdateBtn: 'Cập nhật thẻ này',
+    catEditBtn: 'Sửa',
+    catDelBtn: 'Xóa',
+    catNeedName: 'Vui lòng nhập tên mã giày!',
+    catDelConfirm: (name) => `Bạn chắc chắn muốn xóa "${name}" khỏi kho thẻ?`,
+    catUnbound: 'Chưa gắn thẻ',
+    catSavedOk: '✓ Đã lưu vào kho thẻ',
     reportTitle: '📊 Báo cáo đối chiếu: Nhiệt kế trong lò vs Đo đế thực tế (25/11～26/11)',
     dualModeAuto: 'Tự động 2 kênh',
     dualModeLan: 'Giả lập mất Tuya (Wi-Fi nội bộ)',
@@ -728,6 +850,8 @@ function applyStaticLang() {
   $('langLabel').textContent = tr('langBtnText');
   $('langBtn').title = tr('langBtnTitle');
   $('langBtn').classList.toggle('vi-on', lang === 'vi');
+  $('catalogBtn').textContent = tr('catalogBtn');
+  $('catalogBtn').title = tr('catalogBtnTitle');
   $('reportBtn').textContent = tr('reportBtn');
   $('reportBtn').title = tr('reportBtnTitle');
   $('rules').textContent = tr('rules');
@@ -755,6 +879,27 @@ function applyStaticLang() {
   $('useLastCardBtn').title = tr('useLastCardTitle');
   $('shoeResetBtn').textContent = tr('shoeResetBtn');
   $('shoeSaveBtn').textContent = tr('shoeSaveBtn');
+  $('openCatFromShoeBtn').textContent = tr('openCatFromShoeBtn');
+  $('catDlgTitle').textContent = tr('catDlgTitle');
+  $('catDlgClose').textContent = tr('close');
+  $('catIntro').textContent = tr('catIntro');
+  $('catCols').innerHTML = tr('catCols').map((h) => `<th>${esc(h)}</th>`).join('');
+  $('catEmpty').textContent = tr('catEmpty');
+  $('lblCatName').textContent = tr('lblCatName');
+  $('catName').placeholder = tr('shoeNamePh');
+  $('lblCatVoice').textContent = tr('lblCatVoice');
+  $('catVoice').placeholder = tr('shoeVoicePh');
+  $('lblCatSole').textContent = tr('lblCatSole');
+  $('catSoleMin').placeholder = tr('soleMinPh');
+  $('catSoleMax').placeholder = tr('soleMaxPh');
+  $('lblCatOven').textContent = tr('lblCatOven');
+  $('lblCatCard').textContent = tr('lblCatCard');
+  $('catCard').placeholder = tr('catCardPh');
+  $('catUseLastBtn').textContent = tr('useLastCardBtn');
+  $('catClearBtn').textContent = tr('catClearBtn');
+  $('catFormHeading').textContent = editingShoeId ? tr('catFormEdit', $('catName').value || '') : tr('catFormAdd');
+  $('catSaveBtn').textContent = editingShoeId ? tr('catUpdateBtn') : tr('catSaveBtn');
+  if ($('catalogDlg').open) renderCatalog();
   $('dualModeAuto').textContent = tr('dualModeAuto');
   $('dualModeLan').textContent = tr('dualModeLan');
   $('dualModeCloud').textContent = tr('dualModeCloud');
@@ -1307,6 +1452,7 @@ function render(d) {
       `<td>${deg(p[V])}</td><td>${deg(p[MIN])}</td><td>${deg(p[MAX])}</td>` +
     `</tr>`;
   }).join('');
+  if ($('catalogDlg').open) renderCatalog();
 }
 
 // ---- 大曲線圖：一條產線的 3 個感測點畫在同一張圖 (今日 / 昨日 / 指定日期 固定 07:00~19:00；本週顯示週一至週日) ----
@@ -1453,6 +1599,144 @@ $('shoeSaveBtn').addEventListener('click', () => {
 });
 $('shoeResetBtn').addEventListener('click', () => {
   saveLineShoe('', '', 45, 55, '', '', '');
+});
+$('openCatFromShoeBtn').addEventListener('click', () => {
+  $('shoeDlg').close();
+  openCatalogDlg();
+});
+
+// ---- 全廠鞋型卡片庫視窗（多卡 × 多產線共用 CRUD） ----
+let editingShoeId = '';
+function formatCardChip(uid) {
+  if (!uid) return `<span style="color:var(--muted)">${esc(tr('catUnbound'))}</span>`;
+  const s = String(uid);
+  if (s.length <= 4) return `<span class="cat-chip"><b>${esc(s)}</b></span>`;
+  return `<span class="cat-chip" title="${esc(s)}">${esc(s.slice(0, -4))}<b>${esc(s.slice(-4))}</b></span>`;
+}
+function resetCatalogForm() {
+  editingShoeId = '';
+  $('catFormHeading').textContent = tr('catFormAdd');
+  $('catSaveBtn').textContent = tr('catSaveBtn');
+  $('catName').value = '';
+  $('catVoice').value = '';
+  $('catSoleMin').value = '';
+  $('catSoleMax').value = '';
+  $('catMin').value = 45;
+  $('catMax').value = 55;
+  $('catCard').value = '';
+}
+function renderCatalog() {
+  const catalog = latestData?.shoeCatalog || [];
+  const tbody = $('catTable').querySelector('tbody');
+  $('catTable').hidden = !catalog.length;
+  $('catEmpty').hidden = !!catalog.length;
+  tbody.innerHTML = catalog.map((c) => {
+    const soleTxt = c.soleMinTemp != null && c.soleMaxTemp != null ? `${c.soleMinTemp}~${c.soleMaxTemp}°C` : '—';
+    return `<tr data-shoe-id="${esc(c.id)}">` +
+      `<td>${formatCardChip(c.cardUid)}</td>` +
+      `<td><b>${esc(c.name)}</b></td>` +
+      `<td>${c.voiceName ? esc(c.voiceName) : '<span style="color:var(--muted)">—</span>'}</td>` +
+      `<td>${esc(soleTxt)}</td>` +
+      `<td>${c.minTemp}~${c.maxTemp}°C</td>` +
+      `<td style="white-space:nowrap">` +
+        `<button class="btn btn-sm cat-edit" type="button" data-id="${esc(c.id)}">${esc(tr('catEditBtn'))}</button> ` +
+        `<button class="btn btn-sm btn-del cat-del" type="button" data-id="${esc(c.id)}">${esc(tr('catDelBtn'))}</button>` +
+      `</td>` +
+    `</tr>`;
+  }).join('');
+  const rfid = latestData?.lastRfid;
+  $('catRfidBanner').textContent = rfid
+    ? tr('rfidRecent', rfid.cardUid, hm(rfid.at), rfid.matchedShoe)
+    : '';
+}
+function openCatalogDlg() {
+  resetCatalogForm();
+  renderCatalog();
+  $('catalogDlg').showModal();
+}
+$('catalogBtn').addEventListener('click', openCatalogDlg);
+$('catDlgClose').addEventListener('click', () => $('catalogDlg').close());
+$('catalogDlg').addEventListener('click', (e) => { if (e.target === $('catalogDlg')) $('catalogDlg').close(); });
+$('catClearBtn').addEventListener('click', resetCatalogForm);
+$('catUseLastBtn').addEventListener('click', async () => {
+  await refresh();
+  if (latestData?.lastRfid?.cardUid) {
+    $('catCard').value = latestData.lastRfid.cardUid;
+    renderCatalog();
+  } else {
+    alert(tr('noRfidAlert'));
+  }
+});
+$('catTable').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('.cat-edit');
+  if (editBtn) {
+    const item = (latestData?.shoeCatalog || []).find((x) => x.id === editBtn.dataset.id);
+    if (!item) return;
+    editingShoeId = item.id;
+    $('catFormHeading').textContent = tr('catFormEdit', item.name);
+    $('catSaveBtn').textContent = tr('catUpdateBtn');
+    $('catName').value = item.name || '';
+    $('catVoice').value = item.voiceName || '';
+    $('catSoleMin').value = item.soleMinTemp != null ? item.soleMinTemp : '';
+    $('catSoleMax').value = item.soleMaxTemp != null ? item.soleMaxTemp : '';
+    $('catMin').value = item.minTemp ?? 45;
+    $('catMax').value = item.maxTemp ?? 55;
+    $('catCard').value = item.cardUid || '';
+    $('catName').focus();
+    return;
+  }
+  const delBtn = e.target.closest('.cat-del');
+  if (delBtn) {
+    const item = (latestData?.shoeCatalog || []).find((x) => x.id === delBtn.dataset.id);
+    if (!item || !confirm(tr('catDelConfirm', item.name))) return;
+    delBtn.disabled = true;
+    try {
+      await fetch('/api/preset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'deleteShoe', id: item.id }),
+      });
+      if (editingShoeId === item.id) resetCatalogForm();
+      await refresh();
+      renderCatalog();
+    } finally { delBtn.disabled = false; }
+  }
+});
+$('catSaveBtn').addEventListener('click', async () => {
+  const name = $('catName').value.trim();
+  if (!name) { alert(tr('catNeedName')); $('catName').focus(); return; }
+  const btn = $('catSaveBtn');
+  btn.disabled = true;
+  try {
+    const sMinRaw = $('catSoleMin').value.trim();
+    const sMaxRaw = $('catSoleMax').value.trim();
+    const r = await fetch('/api/preset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'saveShoe',
+        id: editingShoeId,
+        name,
+        voiceName: $('catVoice').value.trim(),
+        soleMinTemp: sMinRaw === '' ? '' : Number(sMinRaw),
+        soleMaxTemp: sMaxRaw === '' ? '' : Number(sMaxRaw),
+        minTemp: Number($('catMin').value) || 45,
+        maxTemp: Number($('catMax').value) || 55,
+        cardUid: $('catCard').value.trim(),
+      }),
+    });
+    const res = await r.json();
+    if (res.ok) {
+      resetCatalogForm();
+      await refresh();
+      renderCatalog();
+      const old = btn.textContent;
+      btn.textContent = tr('catSavedOk');
+      setTimeout(() => { btn.textContent = editingShoeId ? tr('catUpdateBtn') : tr('catSaveBtn'); }, 1500);
+    }
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ---- 雙軌連線控制列與設定視窗 (僅本地雙軌伺服器使用) ----

@@ -1087,6 +1087,33 @@ class Handler(BaseHTTPRequestHandler):
         act = (query.get("action", [""])[0] or "").strip()
         now = int(time.time() * 1000)
         with LOCK:
+            if act == "saveShoe":
+                sid = (query.get("id", [""])[0] or "").strip() or f"shoe_{now}"
+                sname = (query.get("name", [""])[0] or "").strip()
+                if not sname:
+                    return self.send_json({"ok": False, "error": "請輸入鞋型名稱"}, 400)
+                vname = (query.get("voiceName", [""])[0] or "").strip()
+                min_t = float(query.get("minTemp", [CFG["minTemp"]])[0] or CFG["minTemp"])
+                max_t = float(query.get("maxTemp", [CFG["maxTemp"]])[0] or CFG["maxTemp"])
+                raw_smin = (query.get("soleMinTemp", [""])[0] or "").strip()
+                raw_smax = (query.get("soleMaxTemp", [""])[0] or "").strip()
+                smin_t = float(raw_smin) if raw_smin not in ("", "None", "null") else None
+                smax_t = float(raw_smax) if raw_smax not in ("", "None", "null") else None
+                cuid = (query.get("cardUid", [""])[0] or "").strip().upper()
+                cat = STATE.setdefault("shoeCatalog", [])
+                idx = next((i for i, x in enumerate(cat) if x.get("id") == sid or (cuid and x.get("cardUid") == cuid)), -1)
+                item = {"id": cat[idx]["id"] if idx >= 0 else sid, "name": sname, "voiceName": vname, "minTemp": min_t, "maxTemp": max_t, "soleMinTemp": smin_t, "soleMaxTemp": smax_t, "cardUid": cuid}
+                if idx >= 0:
+                    cat[idx] = item
+                else:
+                    cat.append(item)
+                save_state()
+                return self.send_json({"ok": True, "shoeCatalog": cat, "linePresets": STATE.get("linePresets", {})})
+            if act == "deleteShoe":
+                sid = (query.get("id", [""])[0] or "").strip()
+                STATE["shoeCatalog"] = [x for x in STATE.get("shoeCatalog", []) if x.get("id") != sid]
+                save_state()
+                return self.send_json({"ok": True, "shoeCatalog": STATE["shoeCatalog"], "linePresets": STATE.get("linePresets", {})})
             if act == "setLine":
                 lid = (query.get("line", ["line2"])[0] or "line2").strip()
                 sname = (query.get("shoeName", [""])[0] or "").strip()

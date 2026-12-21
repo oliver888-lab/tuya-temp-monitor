@@ -47,7 +47,7 @@ export default async (req) => {
   const toSimpleTts = (str) => String(str || '').replace(/[\u4e00-\u9fff]/g, (ch) => T2S[ch] || ch);
 
   if (action === 'saveShoe') {
-    const id = params.id || 'shoe_' + now.toString(36);
+    const id = (params.id || '').trim() || ('shoe_' + now.toString(36));
     const name = (params.name || '').trim();
     if (!name) return json({ ok: false, error: '請輸入鞋型名稱' }, 400);
     const voiceName = (params.voiceName || '').trim();
@@ -56,9 +56,19 @@ export default async (req) => {
     const soleMinTemp = optNum(params.soleMinTemp);
     const soleMaxTemp = optNum(params.soleMaxTemp);
     const item = { id, name, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard };
-    const idx = state.shoeCatalog.findIndex((x) => x.id === id || (rawCard && x.cardUid === rawCard));
-    if (idx >= 0) state.shoeCatalog[idx] = item;
+    const idx = state.shoeCatalog.findIndex((x) => x.id === id || (rawCard && x.cardUid && x.cardUid.toUpperCase() === rawCard));
+    const prevItem = idx >= 0 ? state.shoeCatalog[idx] : null;
+    if (idx >= 0) state.shoeCatalog[idx] = { ...item, id: state.shoeCatalog[idx].id };
     else state.shoeCatalog.push(item);
+    // 若某條產線目前正套用這張卡／這個鞋型，同步更新其顯示與標準溫度
+    for (const [lid, lp] of Object.entries(state.linePresets)) {
+      if (!lp) continue;
+      const sameCard = rawCard && lp.cardUid && lp.cardUid.toUpperCase() === rawCard;
+      const samePrev = prevItem && ((prevItem.cardUid && lp.cardUid === prevItem.cardUid) || (prevItem.name && lp.shoeName === prevItem.name));
+      if (sameCard || samePrev) {
+        state.linePresets[lid] = { shoeName: name, voiceName, minTemp, maxTemp, soleMinTemp, soleMaxTemp, cardUid: rawCard, updatedAt: now };
+      }
+    }
     if (!cfg.mock) await s.setJSON('state', state);
     return json({ ok: true, shoeCatalog: state.shoeCatalog, linePresets: state.linePresets });
   }
@@ -98,9 +108,10 @@ export default async (req) => {
     return json({ ok: true, lineId, preset: state.linePresets[lineId], shoeCatalog: state.shoeCatalog });
   }
 
-  // RFID 讀卡機自動刷卡觸發 (預設綁定 A2 線 = line2，也可在網址帶 ?line=line1)
+  // RFID 讀卡機自動刷卡觸發 (預設綁定 A2 線 = line2，未來多台可在網址帶 ?line=line1 / line3)
   if (rawCard) {
     const lineId = params.line || 'line2';
+    const lineObj = cfg.lines.find((l) => l.id === lineId) || { id: lineId, name: lineId };
     const matched = state.shoeCatalog.find((x) => (x.cardUid || '').toUpperCase() === rawCard);
     state.lastRfid = { cardUid: rawCard, lineId, at: now, matchedShoe: matched ? matched.name : null };
     const cardTail = rawCard.slice(-4);
@@ -120,9 +131,10 @@ export default async (req) => {
         updatedAt: now,
       };
       // 使用簡體中文＋[n1]/[n0] 逐位讀卡號標記，若有設「語音念法」則優先唸語音念法（避免英文逐字母拼讀）
+      const speakLine = toSimpleTts(lineObj.name);
       const speakShoe = toSimpleTts((matched.voiceName || '').trim() || matched.name);
       const solePart = soleMin != null && soleMax != null ? `，大底温度${soleMin}到${soleMax}度` : '';
-      ttsText = `刷入鞋型温控卡[n1]${cardTail}[n0]，鞋型${speakShoe}${solePart}，烘箱设定温度${matched.minTemp}到${matched.maxTemp}度`;
+      ttsText = `${speakLine}，刷入鞋型温控卡[n1]${cardTail}[n0]，鞋型${speakShoe}${solePart}，烘箱设定温度${matched.minTemp}到${matched.maxTemp}度`;
     } else {
       beepType = '0'; // 0 = 短嘀一聲 (新卡待綁定)
       ttsText = `收到新卡号[n1]${cardTail}[n0]，请在网页绑定鞋型`;
