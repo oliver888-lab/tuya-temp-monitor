@@ -1,11 +1,12 @@
 // GET /api/readings?range=today|yesterday|week 或 &date=YYYY-MM-DD [&line=<產線 id>]
 // 只回傳記錄時段 (07:00~19:00) 的點位，並附帶各產線鞋型、上下限 (預設 45~55°C 或鞋型設定) 與警示時段異常碼。
-import { getConfig, store, dayKey, readJson, fromRow, compact, downsample, MinuteAggregator, applyLinePreset, isRecordTime, localDayStart, TZ_MS, mockValue, MINUTE, json } from '../lib/cloud.mjs';
+import { getConfig, store, dayKey, readJson, fromRow, compact, downsample, MinuteAggregator, applyLinePreset, isRecordTime, isSensorConfigured, localDayStart, TZ_MS, mockValue, MINUTE, json } from '../lib/cloud.mjs';
 
 export const config = { path: '/api/readings' };
 
 const DAY = 86_400_000;
-const STALE_MS = 360_000; // 每 2 分鐘排程，容許最多 6 分鐘間隔不誤判斷線
+const STALE_MS = 360_000;          // 塗鴉每分鐘推送，容許最多 6 分鐘間隔不誤判斷線
+const TANDD_STALE_MS = 16 * 60_000; // T&D 電池模式可設 5~10 分鐘上傳，容許 16 分鐘不誤判斷線
 
 function resolveWindow(url, now, retainDays) {
   const dateStr = (url.searchParams.get('date') || '').trim();
@@ -113,17 +114,20 @@ export default async (req) => {
             .map((r) => fromRow(r, sensor));
           const st = state.sensors[sensor.id] || {};
           latest = st.latest || null;
-          stale = !!sensor.deviceId && isRecordTime(now) && (!st.lastOkAt || now - st.lastOkAt > STALE_MS);
+          const staleLimit = sensor.source === 'tandd' ? TANDD_STALE_MS : STALE_MS;
+          stale = isSensorConfigured(sensor) && isRecordTime(now) && (!st.lastOkAt || now - st.lastOkAt > staleLimit);
           lastAlarmAt = st.lastAlarmAt || null;
         }
         const ds = stepMin > 1 ? downsample(pts, stepMin * MINUTE) : pts;
         return {
           id: sensor.id,
           name: sensor.name,
+          source: sensor.source || '',
+          hasAlarm: !!sensor.deviceId,
           threshold: sensor.threshold,
           minTemp: sensor.minTemp,
           maxTemp: sensor.maxTemp,
-          configured: cfg.mock || !!sensor.deviceId,
+          configured: cfg.mock || isSensorConfigured(sensor),
           stale,
           latest,
           lastAlarmAt,

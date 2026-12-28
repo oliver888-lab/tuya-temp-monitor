@@ -11,6 +11,24 @@
           "deviceId": "a39770d545d407d154x9ra",
           "minTemp": 45,
           "maxTemp": 55
+        },
+        {
+          "id": "semi-td-ch1",
+          "name": "半成品溫度計 Ch.1",
+          "source": "tandd",
+          "serial": "52164950",
+          "channel": 1,
+          "minTemp": 45,
+          "maxTemp": 55
+        },
+        {
+          "id": "semi-td-ch2",
+          "name": "半成品溫度計 Ch.2",
+          "source": "tandd",
+          "serial": "52164950",
+          "channel": 2,
+          "minTemp": 45,
+          "maxTemp": 55
         }
       ]
     },

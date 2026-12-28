@@ -3,10 +3,12 @@ import { getStore } from '@netlify/blobs';
 import devicesRaw from '../../devices.json';
 import aggregateLib from '../../lib/aggregate.js';
 import tuyaLib from '../../lib/tuya.js';
+import tanddLib from '../../lib/tandd.js';
 import mockLib from '../../lib/mock.js';
 
 export const { finalize, downsample, MinuteAggregator, MINUTE } = aggregateLib;
 export const { TuyaClient, pickTemperature, pulseDeviceAlarm, muteDeviceAlarm } = tuyaLib;
+export const { TandDClient, parseTandDValue, extractLatestFromResponse } = tanddLib;
 export const { mockValue } = mockLib;
 
 const env = (k) => (typeof Netlify !== 'undefined' ? Netlify.env.get(k) : process.env[k]) ?? '';
@@ -41,18 +43,28 @@ function normalizeLines(raw, defaults) {
   return (raw.lines || []).map((line, li) => ({
     id: String(line.id || `line${li + 1}`),
     name: line.name || `產線 ${li + 1}`,
-    sensors: (line.sensors || []).map((s, si) => ({
-      id: String(s.id || `line${li + 1}-s${si + 1}`),
-      name: s.name || `感測點 ${si + 1}`,
-      deviceId: (s.deviceId || '').trim(),
-      tempCode: s.tempCode || defaults.tempCode,
-      divisor: Number(s.divisor) || defaults.divisor,
-      threshold: s.threshold !== undefined && s.threshold !== '' && Number.isFinite(Number(s.threshold)) ? Number(s.threshold) : defaults.threshold,
-      minTemp: s.minTemp !== undefined && s.minTemp !== '' && Number.isFinite(Number(s.minTemp)) ? Number(s.minTemp) : defaults.minTemp,
-      maxTemp: s.maxTemp !== undefined && s.maxTemp !== '' && Number.isFinite(Number(s.maxTemp)) ? Number(s.maxTemp) : defaults.maxTemp,
-    })),
+    sensors: (line.sensors || []).map((s, si) => {
+      const deviceId = (s.deviceId || '').trim();
+      const serial = String(s.serial || '').trim();
+      const source = (s.source || (deviceId ? 'tuya' : serial ? 'tandd' : '')).trim();
+      return {
+        id: String(s.id || `line${li + 1}-s${si + 1}`),
+        name: s.name || `感測點 ${si + 1}`,
+        source,
+        deviceId,
+        serial,
+        channel: Number(s.channel) || 1,
+        tempCode: s.tempCode || defaults.tempCode,
+        divisor: Number(s.divisor) || defaults.divisor,
+        threshold: s.threshold !== undefined && s.threshold !== '' && Number.isFinite(Number(s.threshold)) ? Number(s.threshold) : defaults.threshold,
+        minTemp: s.minTemp !== undefined && s.minTemp !== '' && Number.isFinite(Number(s.minTemp)) ? Number(s.minTemp) : defaults.minTemp,
+        maxTemp: s.maxTemp !== undefined && s.maxTemp !== '' && Number.isFinite(Number(s.maxTemp)) ? Number(s.maxTemp) : defaults.maxTemp,
+      };
+    }),
   }));
 }
+
+export const isSensorConfigured = (s) => Boolean(s && (s.deviceId || (s.source === 'tandd' && s.serial)));
 
 export function getConfig() {
   const cfg = {
@@ -72,6 +84,12 @@ export function getConfig() {
       accessSecret: env('TUYA_ACCESS_SECRET'),
       baseUrl: (env('TUYA_BASE_URL') || 'https://openapi-sg.iotbing.com').replace(/\/+$/, ''),
     },
+    tandd: {
+      apiKey: env('TANDD_API_KEY'),
+      loginId: env('TANDD_LOGIN_ID'),
+      loginPass: env('TANDD_LOGIN_PASS'),
+      baseUrl: (env('TANDD_BASE_URL') || 'https://api.webstorage-service.com').replace(/\/+$/, ''),
+    },
   };
   cfg.lines = normalizeLines(devicesRaw, {
     tempCode: env('TEMP_CODE'),
@@ -81,8 +99,9 @@ export function getConfig() {
     maxTemp: cfg.maxTemp,
   });
   cfg.sensors = cfg.lines.flatMap((l) => l.sensors);
-  const anyDevice = cfg.sensors.some((s) => s.deviceId);
-  cfg.mock = env('MOCK') === '1' || !(cfg.tuya.accessId && cfg.tuya.accessSecret && anyDevice);
+  const hasTuya = !!(cfg.tuya.accessId && cfg.tuya.accessSecret && cfg.sensors.some((s) => s.deviceId));
+  const hasTandD = !!(cfg.tandd.apiKey && cfg.tandd.loginId && cfg.tandd.loginPass && cfg.sensors.some((s) => s.source === 'tandd' && s.serial));
+  cfg.mock = env('MOCK') === '1' || !(hasTuya || hasTandD);
   return cfg;
 }
 

@@ -1,7 +1,8 @@
 // 排程函式：每分鐘檢查一次（嚴格僅在 07:00 ~ 19:00 執行，非作業時段零呼叫；
-// 且只要廠內本地伺服器有透過 /api/ingest 推送每分鐘數據，直接略過塗鴉雲端查詢，0 額度消耗）。
+// 塗鴉感測點只要廠內電腦最近 4 分鐘有透過 /api/ingest 推送即略過塗鴉雲端；
+// T&D TR-71nw 感測點透過 T&D WebStorage Service Open API 取得即時值與近 300 筆記錄自動補點）。
 // 警示時段內判斷上下限 (預設 45~55°C 或該線鞋型設定) 與驟變；自動警報預設停用。
-import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, TuyaClient, pickTemperature, pulseDeviceAlarm, MINUTE } from '../lib/cloud.mjs';
+import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, TuyaClient, TandDClient, extractLatestFromResponse, pickTemperature, pulseDeviceAlarm, MINUTE } from '../lib/cloud.mjs';
 
 export const config = { schedule: '* * * * *' };
 
@@ -22,40 +23,50 @@ export default async () => {
   state.sensors ||= {};
 
   const lines = cfg.lines.map((l) => applyLinePreset(l, state.linePresets));
-  const active = lines.flatMap((l) => l.sensors).filter((x) => x.deviceId);
+  const allSensors = lines.flatMap((l) => l.sensors);
+  const tuyaActive = allSensors.filter((x) => x.deviceId);
+  const tanddActive = allSensors.filter((x) => x.source === 'tandd' && x.serial);
 
-  // 若廠內本地伺服器 (local_server.py) 最近 4 分鐘內已透過 /api/ingest 推送該感測點，直接略過塗鴉雲端呼叫（0 額度消耗）
+  // 若廠內本地伺服器最近 4 分鐘內已透過 /api/ingest 推送該塗鴉感測點，直接略過塗鴉雲端呼叫（0 額度消耗）
   const PUSH_FRESH_MS = 240_000;
-  const needCloud = active.filter((x) => {
-    const st = state.sensors[x.id];
-    return !(st && st.lastPushAt && now - st.lastPushAt < PUSH_FRESH_MS);
-  });
-  if (!needCloud.length) return;
+  const needTuya = (cfg.tuya.accessId && cfg.tuya.accessSecret)
+    ? tuyaActive.filter((x) => {
+        const st = state.sensors[x.id];
+        return !(st && st.lastPushAt && now - st.lastPushAt < PUSH_FRESH_MS);
+      })
+    : [];
 
-  const tuya = new TuyaClient(cfg.tuya);
-  tuya.token = state.token || null; // 沿用上次的 token，省下每分鐘一次的 token 呼叫
-  tuya.tokenExpiresAt = state.tokenExpiresAt || 0;
+  const tandd = new TandDClient(cfg.tandd);
+  const needTandD = tandd.isConfigured() ? tanddActive : [];
 
-  let statuses = null;
-  let batchError = null;
-  try {
-    statuses = await tuya.getStatusMany([...new Set(needCloud.map((x) => x.deviceId))]);
-  } catch (err) {
-    batchError = err.message;
-  }
+  if (!needTuya.length && !needTandD.length) return;
 
   const key = dayKey(t);
-  const day = inRecordWindow ? await readJson(s, key, {}) : null;
+  const day = await readJson(s, key, {});
   const at = Date.now();
   const toAlarm = [];
-  for (const sensor of needCloud) {
-    const st = (state.sensors[sensor.id] ||= {});
+
+  // ---- 1) 塗鴉雲端備援取樣 ----
+  if (needTuya.length) {
+    const tuya = new TuyaClient(cfg.tuya);
+    tuya.token = state.token || null; // 沿用上次的 token，省下每分鐘一次的 token 呼叫
+    tuya.tokenExpiresAt = state.tokenExpiresAt || 0;
+
+    let statuses = null;
+    let batchError = null;
     try {
-      if (batchError) throw new Error(batchError);
-      const status = statuses.get(sensor.deviceId);
-      if (status instanceof Error) throw status;
-      const value = pickTemperature(status, sensor.tempCode, sensor.divisor).value;
-      if (inRecordWindow) {
+      statuses = await tuya.getStatusMany([...new Set(needTuya.map((x) => x.deviceId))]);
+    } catch (err) {
+      batchError = err.message;
+    }
+
+    for (const sensor of needTuya) {
+      const st = (state.sensors[sensor.id] ||= {});
+      try {
+        if (batchError) throw new Error(batchError);
+        const status = statuses.get(sensor.deviceId);
+        if (status instanceof Error) throw status;
+        const value = pickTemperature(status, sensor.tempCode, sensor.divisor).value;
         // 同一分鐘被觸發兩次時，用這一分鐘之前的基準比較，並覆蓋同一點
         if (!st.prev || st.prev.t !== t) st.base = st.prev || null;
         const p = finalize({ t, min: value, max: value, last: value, sum: value, n: 1 }, st.base, sensor.threshold);
@@ -74,28 +85,102 @@ export default async () => {
             toAlarm.push({ sensor, value });
           }
         }
+        st.latest = { t: at, v: value };
+        st.lastOkAt = at;
+        st.lastError = null;
+      } catch (err) {
+        if (st.lastError !== err.message) console.error(`${sensor.id} 取樣失敗：${err.message}`);
+        st.lastError = err.message;
       }
-      st.latest = { t: at, v: value };
-      st.lastOkAt = at;
-      st.lastError = null;
-    } catch (err) {
-      if (st.lastError !== err.message) console.error(`${sensor.id} 取樣失敗：${err.message}`);
-      st.lastError = err.message;
     }
+
+    // 對需要響鈴的感測器發送「響 3 聲 (3.5 秒) → 自動消音」指令
+    if (toAlarm.length) {
+      await Promise.allSettled(
+        toAlarm.map(async ({ sensor, value }) => {
+          const log = await pulseDeviceAlarm(tuya, sensor.deviceId, value, sensor.divisor, cfg.alarmPulseMs);
+          state.sensors[sensor.id].lastAlarmLog = log;
+        })
+      );
+    }
+
+    state.token = tuya.token;
+    state.tokenExpiresAt = tuya.tokenExpiresAt;
   }
 
-  // 對需要響鈴的感測器發送「響 3 聲 (3.5 秒) → 自動消音」指令
-  if (toAlarm.length) {
-    await Promise.allSettled(
-      toAlarm.map(async ({ sensor, value }) => {
-        const log = await pulseDeviceAlarm(tuya, sensor.deviceId, value, sensor.divisor, cfg.alarmPulseMs);
-        state.sensors[sensor.id].lastAlarmLog = log;
+  // ---- 2) T&D WebStorage Service (TR-71nw) 雲端取樣與補點 ----
+  if (needTandD.length) {
+    const serials = [...new Set(needTandD.map((x) => x.serial))];
+    const curBySerial = new Map();
+    const latestBySerial = new Map();
+    let curErr = null;
+    try {
+      const devices = await tandd.getCurrent(serials);
+      for (const d of devices) {
+        if (d?.serial) curBySerial.set(String(d.serial), d);
+      }
+    } catch (err) {
+      curErr = err.message;
+    }
+
+    await Promise.all(
+      serials.map(async (serial) => {
+        try {
+          latestBySerial.set(serial, await tandd.getLatestData(serial));
+        } catch (err) {
+          latestBySerial.set(serial, new Error(err.message));
+        }
       })
     );
-  }
 
-  state.token = tuya.token;
-  state.tokenExpiresAt = tuya.tokenExpiresAt;
+    for (const sensor of needTandD) {
+      const st = (state.sensors[sensor.id] ||= {});
+      try {
+        const curDev = curBySerial.get(sensor.serial) || null;
+        const rawLatest = latestBySerial.get(sensor.serial);
+        const latestResp = rawLatest instanceof Error ? null : rawLatest;
+        if (!curDev && !latestResp) {
+          throw new Error((rawLatest instanceof Error ? rawLatest.message : null) || curErr || 'T&D 查詢無回應');
+        }
+        const extracted = extractLatestFromResponse(latestResp, curDev, sensor.channel);
+        if (!extracted.latest) {
+          st.lastError = '尚無 T&D 上傳資料或探頭未接';
+          continue;
+        }
+
+        // 合併今日記錄時段 (07:00~19:00) 的所有點位，並重算相鄰驟變與上下限異常碼
+        const todayPts = extracted.points.filter((pt) => dayKey(pt.t) === key && isRecordTime(pt.t));
+        if (todayPts.length) {
+          const existing = day[sensor.id] || [];
+          const byMin = new Map(existing.map((row) => [row[0], row]));
+          for (const pt of todayPts) {
+            byMin.set(pt.t, [pt.t, pt.v, pt.v, pt.v, 0, pt.v]);
+          }
+          const sorted = [...byMin.values()].sort((a, b) => a[0] - b[0]);
+          const recomputed = [];
+          let prev = null;
+          for (const row of sorted) {
+            const v = row[1];
+            const p = finalize({ t: row[0], min: row[2], max: row[3], last: row[5] ?? v, sum: v, n: 1 }, prev, sensor.threshold);
+            const code = evalAnomalyCode(row[0], p.v, p.anomaly, sensor);
+            recomputed.push(toRow(p, code));
+            prev = { t: row[0], v };
+          }
+          day[sensor.id] = recomputed;
+          st.prev = prev;
+        }
+
+        st.latest = extracted.latest;
+        st.lastOkAt = extracted.latest.t; // 以記錄器實際上傳時間判斷是否斷線，避免設備離線還誤顯正常
+        st.lastFetchAt = at;
+        if (extracted.battery !== null) st.battery = extracted.battery;
+        st.lastError = null;
+      } catch (err) {
+        if (st.lastError !== err.message) console.error(`${sensor.id} T&D 取樣失敗：${err.message}`);
+        st.lastError = err.message;
+      }
+    }
+  }
 
   // 每天清一次超過保留天數的資料
   const today = key.slice(4);
