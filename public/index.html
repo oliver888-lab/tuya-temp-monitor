@@ -326,7 +326,7 @@
 </dialog>
 
 <script>
-const REFRESH_MS = 30000;
+const REFRESH_MS = 60000;
 const ALERT_WINDOW_MS = 5 * 60000;    // 最近 5 分鐘內有異常 → 卡片標紅
 const RANGE_KEYS = ['today', 'yesterday', 'week'];
 const cards = {};                     // 感測點 id → 卡片元素與圖表
@@ -1946,7 +1946,8 @@ async function refresh() {
 
 applyStaticLang();
 refresh();
-setInterval(refresh, REFRESH_MS);
+setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 </script>
 </body>
 </html>

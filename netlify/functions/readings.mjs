@@ -136,5 +136,5 @@ export default async (req) => {
         };
       }),
     })),
-  }, 200, { 'Netlify-CDN-Cache-Control': 'public, s-maxage=15' });
+  }, 200, { 'Netlify-CDN-Cache-Control': 'public, s-maxage=50' });
 };
