@@ -235,7 +235,7 @@ def local_min_of_day(ts):
 
 def is_record_time(ts):
     m = local_min_of_day(ts)
-    return 420 <= m <= 1140
+    return 420 <= m <= 1110
 
 
 def is_alert_time(ts):
@@ -612,7 +612,7 @@ def has_today_gaps():
     now = int(time.time() * 1000)
     today0 = local_day_start(now)
     start_ts = today0 + 7 * 3600_000
-    end_ts = min(today0 + 19 * 3600_000, ((now // MINUTE_MS) - 1) * MINUTE_MS)
+    end_ts = min(today0 + int(18.5 * 3600_000), ((now // MINUTE_MS) - 1) * MINUTE_MS)
     if end_ts <= start_ts:
         return False
     expected_mins = int((end_ts - start_ts) // MINUTE_MS)
@@ -651,7 +651,7 @@ def push_readings_to_cloud(readings, force_backfill=False):
         if force_backfill or (now_s - _LAST_BULK_PUSH_AT >= 1200.0):
             today0 = local_day_start(now_ms)
             since = today0 + 7 * 3600_000
-            until = today0 + 19 * 3600_000
+            until = today0 + int(18.5 * 3600_000)
             pts_by_sensor = {}
             with LOCK:
                 for s in CFG["sensors"]:
@@ -787,20 +787,20 @@ def resolve_window(query, now):
     if len(date_str) == 10 and date_str[4] == "-" and date_str[7] == "-":
         y, m, d = map(int, date_str.split("-"))
         day0 = int(datetime(y, m, d, tzinfo=timezone.utc).timestamp() * 1000) - TZ_MS
-        return "date", date_str, day0 + 7 * 3600_000, day0 + 19 * 3600_000, 12, 1
+        return "date", date_str, day0 + 7 * 3600_000, day0 + int(18.5 * 3600_000), 11.5, 1
     rng = query.get("range", ["today"])[0] or "today"
     today0 = local_day_start(now)
     if rng == "today":
-        return "today", "", today0 + 7 * 3600_000, today0 + 19 * 3600_000, 12, 1
+        return "today", "", today0 + 7 * 3600_000, today0 + int(18.5 * 3600_000), 11.5, 1
     if rng == "yesterday":
         y0 = today0 - DAY_MS
-        return "yesterday", "", y0 + 7 * 3600_000, y0 + 19 * 3600_000, 12, 1
+        return "yesterday", "", y0 + 7 * 3600_000, y0 + int(18.5 * 3600_000), 11.5, 1
     if rng == "week":
         dt = datetime.fromtimestamp((today0 + 12 * 3600_000) / 1000, tz=timezone.utc)
         dow = dt.weekday()
         mon0 = today0 - dow * DAY_MS
-        return "week", "", mon0 + 7 * 3600_000, mon0 + 6 * DAY_MS + 19 * 3600_000, 168, 5
-    return "today", "", today0 + 7 * 3600_000, today0 + 19 * 3600_000, 12, 1
+        return "week", "", mon0 + 7 * 3600_000, mon0 + 6 * DAY_MS + int(18.5 * 3600_000), 168, 5
+    return "today", "", today0 + 7 * 3600_000, today0 + int(18.5 * 3600_000), 11.5, 1
 
 
 def gen_mock_points(sensor, since, until, now):

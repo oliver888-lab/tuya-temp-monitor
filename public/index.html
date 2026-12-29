@@ -202,7 +202,7 @@
   <div class="dhead">
     <h3 id="bigTitle"></h3>
     <div class="side" id="bigRanges"></div>
-    <input type="date" class="date-input" id="bigDate" title="選擇過去 90 天內任一日期查看 07:00~19:00 溫度曲線">
+    <input type="date" class="date-input" id="bigDate" title="選擇過去 90 天內任一日期查看 07:00~18:30 溫度曲線">
     <button class="btn" id="bigClose">✕ 關閉</button>
   </div>
   <div class="bigbox"><canvas id="bigChart"></canvas></div>
@@ -374,7 +374,7 @@ const I18N = {
     ranges: { today: '今日', yesterday: '昨日', week: '本週' },
     pickDate: '📅 查日期',
     pickDateTitle: '選擇過去 90 天內任一日期',
-    bigDateTitle: '選擇過去 90 天內任一日期查看 07:00~19:00 溫度曲線',
+    bigDateTitle: '選擇過去 90 天內任一日期查看 07:00~18:30 溫度曲線',
     close: '✕ 關閉',
     openBigTitle: (name) => `開啟 ${name} 的大曲線圖`,
     shoeTagTitle: '點擊設定此產線目前生產的鞋型與溫度上下限（或由 RFID 刷卡自動切換）',
@@ -420,7 +420,7 @@ const I18N = {
     anomCols: ['時間', '產線', '感測點', '異常原因', '顯示值', '該分鐘最低', '該分鐘最高'],
     noAnom: '今日警示時段內尚無異常。',
     rowTitle: (line) => `點擊開啟 ${line} 歷史曲線圖`,
-    bigTitle: (line, shoe, label) => `${line}${shoe ? ' · 鞋型：' + shoe : ''} — ${label}（07:00 ~ 19:00）`,
+    bigTitle: (line, shoe, label) => `${line}${shoe ? ' · 鞋型：' + shoe : ''} — ${label}（07:00 ~ 18:30）`,
     bigNote: (lo, hi, days, stepMin) => `紅虛線：標準範圍 ${lo}~${hi}°C　｜　警示時段：07:30~11:20、12:30~18:30　｜　歷史紀錄保存 ${days} 天　｜　滑鼠移到曲線上可查看每分鐘溫度（${stepMin > 1 ? `每 ${stepMin} 分鐘一點` : '每分鐘一點'}）`,
     shoeDlgTitle: (line) => `${line} — 設定生產鞋型與溫度標準`,
     lblShoePreset: '快速套用配方',
@@ -533,7 +533,7 @@ const I18N = {
     ranges: { today: 'Hôm nay', yesterday: 'Hôm qua', week: 'Tuần này' },
     pickDate: '📅 Chọn ngày',
     pickDateTitle: 'Chọn bất kỳ ngày nào trong 90 ngày qua',
-    bigDateTitle: 'Chọn ngày trong 90 ngày qua để xem biểu đồ 07:00~19:00',
+    bigDateTitle: 'Chọn ngày trong 90 ngày qua để xem biểu đồ 07:00~18:30',
     close: '✕ Đóng',
     openBigTitle: (name) => `Mở biểu đồ chi tiết của ${name}`,
     shoeTagTitle: 'Bấm để cài đặt mã giày và giới hạn nhiệt độ (hoặc tự đổi bằng thẻ RFID)',
@@ -579,7 +579,7 @@ const I18N = {
     anomCols: ['Thời gian', 'Chuyền', 'Điểm đo', 'Nguyên nhân', 'Giá trị', 'Thấp nhất (phút)', 'Cao nhất (phút)'],
     noAnom: 'Hôm nay chưa có bất thường trong giờ cảnh báo.',
     rowTitle: (line) => `Bấm mở biểu đồ chi tiết của ${line}`,
-    bigTitle: (line, shoe, label) => `${line}${shoe ? ' · Mã giày: ' + shoe : ''} — ${label} (07:00 ~ 19:00)`,
+    bigTitle: (line, shoe, label) => `${line}${shoe ? ' · Mã giày: ' + shoe : ''} — ${label} (07:00 ~ 18:30)`,
     bigNote: (lo, hi, days, stepMin) => `Đường đỏ đứt nét: Tiêu chuẩn ${lo}~${hi}°C　｜　Giờ cảnh báo: 07:30~11:20, 12:30~18:30　｜　Lưu lịch sử ${days} ngày　｜　Di chuột vào đường biểu đồ để xem nhiệt độ (${stepMin > 1 ? `mỗi ${stepMin} phút/điểm` : 'mỗi phút/điểm'})`,
     shoeDlgTitle: (line) => `${line} — Cài đặt mã giày & tiêu chuẩn nhiệt độ`,
     lblShoePreset: 'Chọn nhanh công thức',
@@ -1043,7 +1043,6 @@ function makeChart(canvas, datasets, opts) {
       const zones = [
         [atMin(7 * 60), atMin(7 * 60 + 30), tr('restMorning')],
         [atMin(11 * 60 + 20), atMin(12 * 60 + 30), tr('restNoon')],
-        [atMin(18 * 60 + 30), atMin(19 * 60), tr('restEvening')],
       ];
       for (const [zStart, zEnd, label] of zones) {
         const s = Math.max(zStart, minX);

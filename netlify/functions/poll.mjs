@@ -1,10 +1,10 @@
-// 排程函式：僅於越南作業時段 (07:00~19:55，對應 UTC 00:00~12:55) 每 5 分鐘喚醒一次，下班時段零喚醒、省下 ~90% 雲端額度；
+// 排程函式：嚴格僅於越南時間 07:00~18:30 每分鐘更新一次（UTC 00:00~11:59 喚醒，18:31 起立即結束；19:00~06:59 零喚醒）。
 // 塗鴉感測點由廠內電腦每分鐘推送 /api/ingest（零塗鴉額度）；
-// T&D TR-71nw 每次取樣透過 latest-data 自動補齊近 300 筆 1 分鐘點位，曲線同樣連續不缺點。
+// T&D TR-71nw 透過 T&D WebStorage Service Open API 每分鐘抓取即時溫度與自動補點。
 // 警示時段內判斷上下限 (預設 45~55°C 或該線鞋型設定) 與驟變；自動警報預設停用。
 import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, TuyaClient, TandDClient, extractLatestFromResponse, pickTemperature, pulseDeviceAlarm, MINUTE } from '../lib/cloud.mjs';
 
-export const config = { schedule: '*/5 0-12 * * *' };
+export const config = { schedule: '* 0-11 * * *' };
 
 const DAY = 86_400_000;
 
@@ -15,7 +15,7 @@ export default async () => {
   const now = Date.now();
   const t = Math.floor(now / MINUTE) * MINUTE;
   const inRecordWindow = isRecordTime(t);
-  if (!inRecordWindow) return; // 19:00~07:00 非作業時段直接結束，絕不呼叫塗鴉 API
+  if (!inRecordWindow) return; // 嚴格僅 07:00~18:30 執行，其餘時間直接停止，零 API 呼叫、零寫入
   const cooldownMs = cfg.alarmCooldownMin * 60_000;
 
   const s = store();
@@ -148,7 +148,7 @@ export default async () => {
           continue;
         }
 
-        // 合併今日記錄時段 (07:00~19:00) 的所有點位，並重算相鄰驟變與上下限異常碼
+        // 合併今日記錄時段 (07:00~18:30) 的所有點位，並重算相鄰驟變與上下限異常碼
         const todayPts = extracted.points.filter((pt) => dayKey(pt.t) === key && isRecordTime(pt.t));
         if (todayPts.length) {
           const existing = day[sensor.id] || [];

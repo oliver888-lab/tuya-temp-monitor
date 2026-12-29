@@ -64,6 +64,14 @@ export default async (req) => {
   const readings = Array.isArray(body.readings) ? body.readings : [];
   const bulkPoints = body.points && typeof body.points === 'object' ? body.points : {};
 
+  // 嚴格 07:00~18:30 才記錄與寫入，非作業時段直接略過，零 Blob 寫入
+  const hasBulkInWindow = Object.values(bulkPoints).some(
+    (pts) => Array.isArray(pts) && pts.some((p) => Number.isFinite(Number(p?.[0])) && isRecordTime(Number(p[0])))
+  );
+  if (!isRecordTime(now) && !hasBulkInWindow) {
+    return json({ ok: true, acceptedPoints: 0, updatedSensors: [], skipped: 'outside_record_window', serverTime: now });
+  }
+
   // 收集需要更新的所有 UTC 日期鍵
   const dayKeys = new Set();
   for (const r of readings) {

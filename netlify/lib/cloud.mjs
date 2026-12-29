@@ -27,10 +27,10 @@ const DAY_MS = 86_400_000;
 export const localDayStart = (ts) => Math.floor((ts + TZ_MS) / DAY_MS) * DAY_MS - TZ_MS;
 export const localMinOfDay = (ts) => Math.floor(((ts + TZ_MS) % DAY_MS) / MINUTE);
 
-// 1. 記錄時段：07:00 (420) ~ 19:00 (1140)
+// 1. 記錄時段：嚴格僅限 07:00 (420) ~ 18:30 (1110)，其餘時間全面停止記錄
 export const isRecordTime = (ts) => {
   const m = localMinOfDay(ts);
-  return m >= 420 && m <= 1140;
+  return m >= 420 && m <= 1110;
 };
 
 // 2. 警示時段：07:30 (450) ~ 11:20 (680) 及 12:30 (750) ~ 18:30 (1110)
@@ -69,7 +69,7 @@ export const isSensorConfigured = (s) => Boolean(s && (s.deviceId || (s.source =
 export function getConfig() {
   const cfg = {
     title: env('SITE_TITLE') || '成型產線溫度監控',
-    pollSec: 60, // 每分鐘一點（廠內推送優先零額度，雲端備援僅於 07:00~19:00 執行）
+    pollSec: 60, // 嚴格 07:00~18:30 每分鐘更新一次，其餘時間全面停止
     threshold: num('ANOMALY_THRESHOLD_C', 1.0),
     minTemp: num('TEMP_MIN_C', 45),
     maxTemp: num('TEMP_MAX_C', 55),

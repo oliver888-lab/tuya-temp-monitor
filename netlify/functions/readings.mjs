@@ -1,5 +1,5 @@
 // GET /api/readings?range=today|yesterday|week 或 &date=YYYY-MM-DD [&line=<產線 id>]
-// 只回傳記錄時段 (07:00~19:00) 的點位，並附帶各產線鞋型、上下限 (預設 45~55°C 或鞋型設定) 與警示時段異常碼。
+// 只回傳記錄時段 (07:00~18:30) 的點位，並附帶各產線鞋型、上下限 (預設 45~55°C 或鞋型設定) 與警示時段異常碼。
 import { getConfig, store, dayKey, readJson, fromRow, compact, downsample, MinuteAggregator, applyLinePreset, isRecordTime, isSensorConfigured, localDayStart, TZ_MS, mockValue, MINUTE, json } from '../lib/cloud.mjs';
 
 export const config = { path: '/api/readings' };
@@ -9,26 +9,27 @@ const STALE_MS = 360_000;          // 塗鴉每分鐘推送，容許最多 6 分
 const TANDD_STALE_MS = 16 * 60_000; // T&D 電池模式可設 5~10 分鐘上傳，容許 16 分鐘不誤判斷線
 
 function resolveWindow(url, now, retainDays) {
+  const END_MS = 18.5 * 3600_000; // 18:30
   const dateStr = (url.searchParams.get('date') || '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
     const [y, m, d] = dateStr.split('-').map(Number);
     const day0 = Date.UTC(y, m - 1, d) - TZ_MS; // 該日期在工廠時區的 00:00
-    return { range: 'date', date: dateStr, since: day0 + 7 * 3600_000, until: day0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+    return { range: 'date', date: dateStr, since: day0 + 7 * 3600_000, until: day0 + END_MS, hours: 11.5, stepMin: 1 };
   }
   const range = url.searchParams.get('range') || '';
   const today0 = localDayStart(now);
   if (range === 'today') {
-    return { range: 'today', date: '', since: today0 + 7 * 3600_000, until: today0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+    return { range: 'today', date: '', since: today0 + 7 * 3600_000, until: today0 + END_MS, hours: 11.5, stepMin: 1 };
   }
   if (range === 'yesterday') {
     const y0 = today0 - DAY;
-    return { range: 'yesterday', date: '', since: y0 + 7 * 3600_000, until: y0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+    return { range: 'yesterday', date: '', since: y0 + 7 * 3600_000, until: y0 + END_MS, hours: 11.5, stepMin: 1 };
   }
   if (range === 'week') {
     const d = new Date(today0 + 12 * 3600_000);
     const dow = (d.getUTCDay() + 6) % 7; // 週一 = 0 ~ 週日 = 6
     const mon0 = today0 - dow * DAY;
-    return { range: 'week', date: '', since: mon0 + 7 * 3600_000, until: mon0 + 6 * DAY + 19 * 3600_000, hours: 168, stepMin: 5 };
+    return { range: 'week', date: '', since: mon0 + 7 * 3600_000, until: mon0 + 6 * DAY + END_MS, hours: 168, stepMin: 5 };
   }
   const hours = Math.min(Math.max(Number(url.searchParams.get('hours')) || 24, 0.25), Math.min(retainDays * 24, 168));
   return { range: '', date: '', since: now - hours * 3600_000, until: now, hours, stepMin: hours > 24 ? 5 : 1 };
@@ -136,5 +137,5 @@ export default async (req) => {
         };
       }),
     })),
-  }, 200, { 'Netlify-CDN-Cache-Control': 'public, s-maxage=50' });
+  }, 200, { 'Netlify-CDN-Cache-Control': 'public, s-maxage=30' });
 };

@@ -40,7 +40,7 @@ const DAY = 86_400_000;
 const tzMs = (cfg.tzOffsetMin ?? 420) * 60_000;
 const localDayStart = (ts) => Math.floor((ts + tzMs) / DAY) * DAY - tzMs;
 const localMinOfDay = (ts) => Math.floor(((ts + tzMs) % DAY) / MINUTE);
-const isRecordTime = (ts) => { const m = localMinOfDay(ts); return m >= 420 && m <= 1140; };
+const isRecordTime = (ts) => { const m = localMinOfDay(ts); return m >= 420 && m <= 1110; };
 const isAlertTime = (ts) => { const m = localMinOfDay(ts); return (m >= 450 && m <= 680) || (m >= 750 && m <= 1110); };
 
 function evalAnomalyCode(t, v, rawAnomaly, s) {
@@ -103,20 +103,20 @@ function resolveWindow(url, now) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
     const [y, m, d] = dateStr.split('-').map(Number);
     const day0 = Date.UTC(y, m - 1, d) - tzMs;
-    return { range: 'date', date: dateStr, since: day0 + 7 * 3600_000, until: day0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+    return { range: 'date', date: dateStr, since: day0 + 7 * 3600_000, until: day0 + 18.5 * 3600_000, hours: 11.5, stepMin: 1 };
   }
   const range = url.searchParams.get('range') || '';
   const today0 = localDayStart(now);
-  if (range === 'today') return { range: 'today', date: '', since: today0 + 7 * 3600_000, until: today0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+  if (range === 'today') return { range: 'today', date: '', since: today0 + 7 * 3600_000, until: today0 + 18.5 * 3600_000, hours: 11.5, stepMin: 1 };
   if (range === 'yesterday') {
     const y0 = today0 - DAY;
-    return { range: 'yesterday', date: '', since: y0 + 7 * 3600_000, until: y0 + 19 * 3600_000, hours: 12, stepMin: 1 };
+    return { range: 'yesterday', date: '', since: y0 + 7 * 3600_000, until: y0 + 18.5 * 3600_000, hours: 11.5, stepMin: 1 };
   }
   if (range === 'week') {
     const d = new Date(today0 + 12 * 3600_000);
     const dow = (d.getUTCDay() + 6) % 7;
     const mon0 = today0 - dow * DAY;
-    return { range: 'week', date: '', since: mon0 + 7 * 3600_000, until: mon0 + 6 * DAY + 19 * 3600_000, hours: 168, stepMin: 5 };
+    return { range: 'week', date: '', since: mon0 + 7 * 3600_000, until: mon0 + 6 * DAY + 18.5 * 3600_000, hours: 168, stepMin: 5 };
   }
   const hours = Math.min(Math.max(Number(url.searchParams.get('hours')) || 24, 0.25), Math.min(cfg.retainDays * 24, 168));
   return { range: '', date: '', since: now - hours * 3600_000, until: now, hours, stepMin: hours > 24 ? 5 : 1 };
