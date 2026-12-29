@@ -1,10 +1,10 @@
-// 排程函式：每分鐘檢查一次（嚴格僅在 07:00 ~ 19:00 執行，非作業時段零呼叫；
-// 塗鴉感測點只要廠內電腦最近 4 分鐘有透過 /api/ingest 推送即略過塗鴉雲端；
-// T&D TR-71nw 感測點透過 T&D WebStorage Service Open API 取得即時值與近 300 筆記錄自動補點）。
+// 排程函式：僅於越南作業時段 (07:00~19:55，對應 UTC 00:00~12:55) 每 5 分鐘喚醒一次，下班時段零喚醒、省下 ~90% 雲端額度；
+// 塗鴉感測點由廠內電腦每分鐘推送 /api/ingest（零塗鴉額度）；
+// T&D TR-71nw 每次取樣透過 latest-data 自動補齊近 300 筆 1 分鐘點位，曲線同樣連續不缺點。
 // 警示時段內判斷上下限 (預設 45~55°C 或該線鞋型設定) 與驟變；自動警報預設停用。
 import { getConfig, store, dayKey, readJson, toRow, finalize, evalAnomalyCode, applyLinePreset, isRecordTime, TuyaClient, TandDClient, extractLatestFromResponse, pickTemperature, pulseDeviceAlarm, MINUTE } from '../lib/cloud.mjs';
 
-export const config = { schedule: '* * * * *' };
+export const config = { schedule: '*/5 0-12 * * *' };
 
 const DAY = 86_400_000;
 
